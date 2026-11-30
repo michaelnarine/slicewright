@@ -107,6 +107,17 @@ class SlicingTests(unittest.TestCase):
         self.assertEqual(filament["filament_colour"], ["#FF0080"])
         self.assertEqual(filament["nozzle_temperature"], ["235"])
 
+    def test_the_build_plate_is_textured_pei_unless_changed_and_changing_it_is_out_of_date(self):
+        from slicewright.blender import slice_inputs, staleness
+        self.assertEqual(self.sw.bed_type, "TEXTURED_PEI")
+        self.assertEqual(slice_inputs.build_request(bpy.context).project["curr_bed_type"], "Textured PEI Plate")
+        bpy.ops.slicewright.slice()
+        self.pump()
+        self.assertIs(staleness.check_now(self.scene, objects=True), False)
+        self.sw.bed_type = "COOL"
+        self.assertEqual(slice_inputs.build_request(bpy.context).project["curr_bed_type"], "Cool Plate")
+        self.assertIs(staleness.check_now(self.scene), True)
+
     # -- cancelling ---------------------------------------------------------------------------------------
 
     def test_cancel_mid_run_ends_cancelled_without_a_preview(self):

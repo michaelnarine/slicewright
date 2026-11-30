@@ -8,7 +8,7 @@ import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty,
                        IntProperty, PointerProperty, StringProperty)
 
-from ..core import settings_view as sv
+from ..core import bed_type as core_bed_type, settings_view as sv
 from ..core.brush import KINDS as BRUSH_KINDS
 from ..engine import jobs
 from ..names import PACKAGE_ID
@@ -88,6 +88,11 @@ class SLICEWRIGHT_PG_Scene(bpy.types.PropertyGroup):
         name="Favourite settings", options={"HIDDEN"},
         description="Settings pinned to the top of the Settings panel, one key per line, in pin order. Stored with "
                     "the scene (the .blend), not in the add-on preferences; pinning never changes a slice")
+
+    bed_type: EnumProperty(
+        name="Build plate", default=core_bed_type.DEFAULT, update=staleness.inputs_changed,
+        description="The plate fitted to the printer: it sets the bed temperature and the printer's start G-code",
+        items=[(plate_id, label, "") for plate_id, _, label in core_bed_type.PLATES])
 
     curved_layers: BoolProperty(
         name="Curved layers (experimental)", default=False, update=staleness.inputs_changed,

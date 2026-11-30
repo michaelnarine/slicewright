@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from ..core import relief
+from ..core import bed_type, relief
 from ..core.profiles import edits
 from ..engine.jobs import SliceRequest
 from . import config_pg, extract, library, user_presets
@@ -98,18 +98,20 @@ def preset_keys(pg, printer: dict, process: dict, filaments: list[dict]) -> froz
 FLUSH_PER_FILAMENT_MM3 = 140.0      # Orca's default per-filament flush volume (a pair costs the sum: 280)
 
 
-def project_overrides(printer: dict, filaments: list[dict]) -> dict | None:
-    """The project config a multi-filament slice needs on top of the presets (04 section 6.1: ``project`` is applied
-    last, verbatim). Orca sizes ``flush_volumes_matrix`` to ``nozzles * n * n`` for ``n`` filaments in the GUI
+def project_overrides(pg, printer: dict, filaments: list[dict]) -> dict:
+    """The project config on top of the presets (04 section 6.1: ``project`` is applied last, verbatim): the fitted
+    build plate, and what a multi-filament slice needs. Orca sizes ``flush_volumes_matrix`` to ``nozzles * n * n`` for ``n`` filaments in the GUI
     (``PresetBundle::update_multi_material_filament_presets``) and the slice fails ("Flush volumes matrix do not match
-    to the correct size!") without it, so it is built here with Orca's defaults. One filament needs nothing."""
+    to the correct size!") without it, so it is built here with Orca's defaults."""
+    out = {bed_type.KEY: bed_type.engine_value(pg.bed_type)}
     n = len(filaments)
     if n < 2:
-        return None
+        return out
     nozzles = max(1, len(printer.get("nozzle_diameter") or []))
     row = lambda i: ["0" if i == j else f"{2 * FLUSH_PER_FILAMENT_MM3:g}" for j in range(n)]
     matrix = [v for _ in range(nozzles) for i in range(n) for v in row(i)]
     return {
+        **out,
         "flush_volumes_matrix": ",".join(matrix),
         "flush_volumes_vector": ",".join([f"{FLUSH_PER_FILAMENT_MM3:g}"] * (2 * n)),
         "flush_multiplier": ",".join(["1"] * nozzles),
@@ -152,5 +154,5 @@ def build_request(context, threads: int = 0) -> SliceRequest:
     if bent is not None:
         process, objects = bent.process, bent.objects
         issues.append(extract.issue("info", "curved_layers", bent.note, objects[0].name))
-    return SliceRequest(printer, process, filaments, objects, project=project_overrides(printer, filaments),
+    return SliceRequest(printer, process, filaments, objects, project=project_overrides(scene.slicewright, printer, filaments),
                         threads=threads, preset_keys=keys, issues=issues, tag=scene.name)

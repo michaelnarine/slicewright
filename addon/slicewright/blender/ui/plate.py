@@ -44,6 +44,7 @@ class SLICEWRIGHT_PT_plate(bpy.types.Panel):
                 col = box.column(align=True)
                 draw_wrapped(col, notice, indent=2)
                 box.operator(f"{OP_PREFIX.lower()}.use_mm_scene", icon="DRIVER_DISTANCE")
+        layout.prop(props, "bed_type")
         col = layout.column(align=True)
         col.operator(f"{OP_PREFIX.lower()}.plate_add", icon="ADD")
         col.operator(f"{OP_PREFIX.lower()}.plate_remove", icon="REMOVE")

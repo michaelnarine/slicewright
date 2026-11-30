@@ -208,7 +208,7 @@ def current_key(scene, *, objects: bool) -> str | None:
     if bent is not None:
         process, keys = bent.process, [o.key for o in bent.objects]
     sc = registry.state.status.module
-    config = jobs.normalized_config(sc, printer, process, filaments, slice_inputs.project_overrides(printer, filaments))
+    config = jobs.normalized_config(sc, printer, process, filaments, slice_inputs.project_overrides(sw, printer, filaments))
     stats["key_computes"] += 1
     return None if config is None else jobs.slice_key(sc, config, keys)
 
