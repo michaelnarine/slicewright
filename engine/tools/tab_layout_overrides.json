@@ -1,7 +1,17 @@
 {
  "SPDX-License-Identifier": "AGPL-3.0-only",
  "ops": {
-  "process": [],
+  "process": [
+   {
+    "op": "add_keys",
+    "page": "Strength",
+    "group": "Walls",
+    "keys": [
+     "brick_layers"
+    ],
+    "reason": "Slicewright patch 0017 adds this option; Orca's Tab.cpp does not list it"
+   }
+  ],
   "filament": [
    {
     "op": "add_keys",

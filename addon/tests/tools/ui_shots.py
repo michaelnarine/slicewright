@@ -1270,6 +1270,54 @@ def s_zcontour():
     return files
 
 
+def s_brick_layers():
+    """Brick layers on a small block with the real engine: the setting in the panel, and the Preview's Z offset view
+    showing every other inner wall half a layer up."""
+    import numpy as np
+    from slicewright.blender import mode
+    from slicewright.blender.preview import props as pprops, runtime
+    from slicewright.core import preview_data as pd
+    if ENGINE != "real":
+        raise Skip("needs the real engine")
+    sc = bpy.context.scene
+    sw = sc.slicewright
+    mode.set_mode(sc, "PREPARE")
+    clear_objects()
+    put_on_plate(cube("Bar", 16.0, (BED[0], BED[1], 8.0)))
+    edits = sw.process_edits
+    walls = edits.wall_loops
+    files = []
+    try:
+        edits.brick_layers, edits.wall_loops = True, 4
+        yield from slice_now(sw)
+        rt = runtime.get(sc)
+        n = len(rt.layers["z"])
+        STATE["layers"] = n
+        offsets = pd.view_scalar(rt.moves, rt.layers, "z_offset")[rt.moves["type"] == rt.controller._extrude]
+        raised = int((np.abs(offsets - 0.1) < 0.002).sum())
+        log("brick: raised extrusion moves", raised, "of", len(offsets), "layers", n)
+        p = pprops.of(sc)
+        p.layer_lo, p.layer_hi, p.scrub_moves = 0, n // 2, False
+        p.view_type = "z_offset"
+        view3d()[2].shading.type = "SOLID"
+        set_view((BED[0] + 5, BED[1], 8), (35, 0, 20), 55)
+        yield from wait_for(lambda: rt.controller.done, "the view upload")
+        files += (yield from shot("brick_layers_preview", "Brick layers: the Z offset view at mid height", panels={"preview"}))
+        mode.set_mode(sc, "PREPARE")
+        sw.settings_role = "process"
+        sw.settings_filter = "brick"
+        files += (yield from shot("brick_layers_setting", "The Brick layers setting", panels={"settings"}))
+        if raised == 0:
+            raise Skip("no wall was raised")
+    finally:
+        edits.brick_layers, edits.wall_loops = False, walls
+        sw.settings_filter = ""
+        pprops.of(sc).view_type = "feature"
+        STATE.pop("layers", None)
+    STATE["desc"] = "Brick layers on a block"
+    return files
+
+
 def s_mode_switch_preview():
     yield from ()
     return (yield from shot("mode_switch_preview", "Prepare | Preview row in the viewport header, Preview active",
@@ -1417,7 +1465,7 @@ STEPS = [
     ("mode_switch_preview", s_mode_switch_preview), ("mode_switch_prepare", s_mode_switch_prepare),
     ("export_panel", s_export_panel), ("send_panel_gate_off", s_send_panel_gate_off),
     ("send_panel_gate_on", s_send_panel_gate_on), ("bake_panel", s_bake_panel), ("baked_result", s_baked_result),
-    ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers), ("zcontour", s_zcontour),
+    ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers), ("zcontour", s_zcontour), ("brick_layers", s_brick_layers),
     ("preview_model_new_views", s_preview_model_new_views), ("preview_model_reopen", s_preview_model_reopen), ("preview_sliders_unregister", s_preview_sliders_unregister),
 ]
 NEEDS_SLICE = {"preview_model_new_views", "preview_model_reopen", "preview_sliders_workspace", "preview_sliders", "preview_sliders_navigate", "preview_sliders_hidden", "preview_sliders_unregister", "slicer_workspace", "plate_mesh_preview", "preview_model_hidden", "preview_model_ghost", "preview_model_shown", "preview_layers_features", "mode_switch_preview", "mode_switch_prepare", "export_panel",

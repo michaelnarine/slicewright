@@ -1,0 +1,276 @@
+From: Michael Narine <michael@verita-ai.com>
+Date: Sun, 29 Nov 2026 21:30:00 -0500
+Subject: [PATCH] Brick layers (experimental): raise every other inner wall by half a layer
+
+A new region option, brick_layers, prints each inner wall on an odd inset half a layer higher than its layer, so
+the layer joints of neighbouring walls no longer line up. The raised walls of an object are printed after
+everything else it has on the layer, with the nozzle's nominal height raised for that pass, so extrusions, travels
+and lifts follow. A wall is raised only when the layer above has the same wall; the flow follows the bead's height
+(1.5 times where a raised stack starts, half where it ends). Print::validate refuses more than one filament,
+spiral vase, Z contouring and the Arachne wall generator, whose loops carry no inset number.
+
+Made for vertical walls. Not tested on a printer. G-code is unchanged while the option is off.
+
+Purpose: Offer staggered ("brick") inner walls for stronger layer joints.
+SPDX-License-Identifier: AGPL-3.0-only
+Upstream-Status: Pending
+Orca-Base: v2.4.2
+---
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index b9a81c54..31513d51 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -5440,6 +5440,7 @@ LayerResult GCode::process_layer(
+                         m_avoid_crossing_perimeters.use_external_mp_once();
+                     m_last_obj_copy = this_object_copy;
+                     this->set_origin(unscale(offset));
++                    m_brick_key = { &instance_to_print.print_object, size_t(instance_to_print.instance_id) };
+                     //FIXME the following code prints regions in the order they are defined, the path is not optimized in any way.
+ 
+                     auto has_infill = [](const std::vector<ObjectByExtruder::Island::Region> &by_region) {
+@@ -5467,6 +5468,8 @@ LayerResult GCode::process_layer(
+                     // ironing
+                     gcode += this->extrude_infill(print,by_region_specific, true);
+                 }
++                // Brick layers: this object's raised walls come after everything else it has on this layer.
++                gcode += this->extrude_brick_raised(print);
+ 
+                 if (this->config().gcode_label_objects) {
+                     gcode += std::string("; stop printing object ") +
+@@ -6140,12 +6143,119 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
+                 : (m_config.is_infill_first == is_infill_first);
+             if (!should_print) continue;
+ 
+-            for (const ExtrusionEntity* ee : region.perimeters)
+-                gcode += this->extrude_entity(*ee, "perimeter", -1., region.perimeters);
++            for (const ExtrusionEntity* ee : region.perimeters) {
++                const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(ee);
++                if (loop != nullptr && m_config.brick_layers && m_layer != nullptr)
++                    gcode += this->extrude_brick_loop(*loop, &region - &by_region.front(), region.perimeters);
++                else
++                    gcode += this->extrude_entity(*ee, "perimeter", -1., region.perimeters);
++            }
+         }
+     return gcode;
+ }
+ 
++// Brick layers: a loop that may be raised is a plain inner wall on an odd inset. Overhang and bridging walls, the outer
++// wall and the walls between raised ones stay on their layer.
++static bool brick_candidate(const ExtrusionLoop &loop)
++{
++    if (loop.inset_idx <= 0 || loop.inset_idx % 2 == 0 || loop.paths.empty())
++        return false;
++    for (const ExtrusionPath &path : loop.paths)
++        if (path.role() != erPerimeter)
++            return false;
++    return true;
++}
++
++static void collect_brick_candidates(const ExtrusionEntity &entity, Polylines &out)
++{
++    if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection*>(&entity)) {
++        for (const ExtrusionEntity *child : collection->entities)
++            collect_brick_candidates(*child, out);
++    } else if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(&entity); loop != nullptr && brick_candidate(*loop))
++        out.push_back(loop->polygon().split_at_first_point());
++}
++
++const Polylines& GCode::brick_walls_above()
++{
++    const Layer *upper = m_layer->upper_layer;
++    if (m_brick_above.first != upper) {
++        m_brick_above = { upper, {} };
++        if (upper != nullptr)
++            for (const LayerRegion *region : upper->regions())
++                if (region->region().config().brick_layers)
++                    collect_brick_candidates(region->perimeters, m_brick_above.second);
++    }
++    return m_brick_above.second;
++}
++
++// Brick layers. A loop on an odd inset (every other inner wall) is raised by half the layer height when the layer above
++// has the same wall to carry on from it, so nothing flat is printed on top of a raised bead (top surfaces, steps and
++// slopes keep their last wall level). The flow follows the height of the bead: from the top of what lies below (raised or not) to the
++// wall's own top, so a raised stack starts with 1.5 times the flow and ends with half. A raised loop is kept for the end
++// of the layer; anything else is printed now.
++std::string GCode::extrude_brick_loop(const ExtrusionLoop &loop, size_t region_id, const ExtrusionEntitiesPtr &region_perimeters)
++{
++    std::pair<BrickWalls, BrickWalls> &walls  = m_brick_walls[m_brick_key];
++    const double                       height = m_layer->height;
++    if (walls.second.print_z != m_layer->print_z) {
++        walls.first  = std::move(walls.second);
++        walls.second = BrickWalls { m_layer->print_z, 0.5 * height, {} };
++    }
++    if (loop.inset_idx <= 0 || loop.inset_idx % 2 == 0 || loop.paths.empty())
++        return this->extrude_loop(loop, "perimeter", -1., region_perimeters);
++
++    const Polyline line  = loop.polygon().split_at_first_point();
++    const double   width = loop.paths.front().width;
++    // Whether (almost) all of the loop runs along one of ``walls``, within half a line width.
++    auto follows = [&line, width](const Polylines &walls) {
++        if (walls.empty())
++            return false;
++        double apart = 0.;
++        for (const Polyline &part : diff_pl(line, offset(walls, float(scale_(0.5 * width)))))
++            apart += part.length();
++        return apart <= 0.02 * line.length();
++    };
++    const bool raise = brick_candidate(loop) && follows(this->brick_walls_above());
++    const bool raised_below = std::abs(walls.first.print_z - (m_layer->print_z - height)) < EPSILON && follows(walls.first.lines);
++    if (!raise && !raised_below)
++        return this->extrude_loop(loop, "perimeter", -1., region_perimeters);
++
++    const double bead  = height + (raise ? 0.5 * height : 0.) - (raised_below ? walls.first.raise : 0.);
++    const double ratio = std::clamp(bead / height, 0.25, 1.75);
++    ExtrusionLoop adjusted = loop;
++    for (ExtrusionPath &path : adjusted.paths) {
++        path.mm3_per_mm *= ratio;
++        path.height = float(path.height * ratio);
++    }
++    if (!raise)
++        return this->extrude_loop(adjusted, "perimeter", -1., region_perimeters);
++    walls.second.lines.push_back(line);
++    m_brick_deferred.push_back({ std::move(adjusted), region_id, region_perimeters });
++    return {};
++}
++
++// The raised walls of the current object layer: the nozzle works half a layer above it, so extrusions, travels and lifts
++// all follow, and drops back with the next move.
++std::string GCode::extrude_brick_raised(const Print &print)
++{
++    std::string gcode;
++    if (m_brick_deferred.empty())
++        return gcode;
++    const coordf_t nominal = m_nominal_z;
++    m_nominal_z = nominal + 0.5 * m_layer->height;
++    gcode += this->retract(false, false, LiftType::NormalLift);
++    gcode += m_writer.travel_to_z(m_nominal_z, "raise for brick layers", true);
++    for (const BrickDeferred &item : m_brick_deferred) {
++        m_config.apply(print.get_print_region(item.region_id).config());
++        gcode += this->extrude_loop(item.loop, "perimeter", -1., item.region_perimeters);
++    }
++    m_brick_deferred.clear();
++    // Lift before leaving, so the next travel does not drag across the raised walls.
++    gcode += this->retract(false, false, LiftType::NormalLift);
++    m_nominal_z = nominal;
++    return gcode;
++}
++
+ // Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
+ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing)
+ {
+diff --git a/src/libslic3r/GCode.hpp b/src/libslic3r/GCode.hpp
+index 176af4c5..a83b96d9 100644
+--- a/src/libslic3r/GCode.hpp
++++ b/src/libslic3r/GCode.hpp
+@@ -495,6 +495,27 @@ private:
+ 		// For sequential print, the instance of the object to be printing has to be defined.
+ 		const size_t                     				 single_object_instance_idx);
+ 
++    // Brick layers: every other inner wall is printed half a layer higher, after the rest of the layer.
++    struct BrickWalls {
++        double    print_z { -1. };      // the object layer these walls belong to
++        double    raise { 0. };         // how far above it they were printed
++        Polylines lines;                // the raised walls, in object coordinates
++    };
++    struct BrickDeferred {
++        ExtrusionLoop        loop;      // a copy with its flow already adjusted
++        size_t               region_id;
++        ExtrusionEntitiesPtr region_perimeters;
++    };
++    // (object, instance) -> walls raised on the layer below and on the current layer.
++    std::map<std::pair<const PrintObject*, size_t>, std::pair<BrickWalls, BrickWalls>> m_brick_walls;
++    std::pair<const PrintObject*, size_t> m_brick_key { nullptr, 0 };
++    std::vector<BrickDeferred>            m_brick_deferred;
++    // The walls that could be raised on the layer above the current one, collected once per object layer.
++    std::pair<const Layer*, Polylines>    m_brick_above { nullptr, {} };
++    const Polylines& brick_walls_above();
++    std::string     extrude_brick_loop(const ExtrusionLoop &loop, size_t region_id, const ExtrusionEntitiesPtr &region_perimeters);
++    std::string     extrude_brick_raised(const Print &print);
++
+     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first);
+     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index 98549d5f..d6a55818 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1007,6 +1007,7 @@ static std::vector<std::string> s_Preset_print_options{
+     "initial_layer_print_height",
+     "wall_loops",
+     "alternate_extra_wall",
++    "brick_layers",
+     "slice_closing_radius",
+     "spiral_mode",
+     "spiral_mode_smooth",
+diff --git a/src/libslic3r/Print.cpp b/src/libslic3r/Print.cpp
+index e25ef7db..09589930 100644
+--- a/src/libslic3r/Print.cpp
++++ b/src/libslic3r/Print.cpp
+@@ -1331,6 +1331,21 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons*
+         }
+     }
+ 
++    for (const PrintObject *object : m_objects)
++        for (size_t i = 0; i < object->num_printing_regions(); ++i) {
++            const PrintRegionConfig &region = object->printing_region(i).config();
++            if (!region.brick_layers)
++                continue;
++            if (extruders.size() > 1)
++                return {L("Brick layers support a single filament only."), object, "brick_layers"};
++            if (m_config.spiral_mode)
++                return {L("Brick layers cannot be combined with spiral vase mode."), object, "brick_layers"};
++            if (region.zaa_enabled)
++                return {L("Brick layers cannot be combined with Z contouring."), object, "brick_layers"};
++            if (object->config().wall_generator != PerimeterGeneratorType::Classic)
++                return {L("Brick layers need the classic wall generator."), object, "wall_generator"};
++        }
++
+     if (m_config.spiral_mode) {
+         size_t total_copies_count = 0;
+         for (const PrintObject* object : m_objects)
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index 982953af..e6c41087 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -5065,6 +5065,16 @@ void PrintConfigDef::init_fff_params()
+     def->mode = comAdvanced;
+     def->set_default_value(new ConfigOptionBool(false));
+     
++    def = this->add("brick_layers", coBool);
++    def->label = L("Brick layers (experimental)");
++    def->category = L("Strength");
++    def->tooltip = L("Prints every other inner wall half a layer higher, after the rest of the layer, so the joints between "
++                     "layers in neighbouring walls no longer line up. Made for vertical walls: slopes may be left uneven. "
++                     "Needs the classic wall generator, at least 2 walls (4 or more to see a difference) and one filament; "
++                     "not combined with spiral vase or Z contouring.");
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionBool(false));
++
+     def = this->add("post_process", coStrings);
+     def->label = L("Post-processing Scripts");
+     def->tooltip = L("If you want to process the output G-code through custom scripts, "
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index 0a7b7ba3..5e7642b1 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1163,6 +1163,7 @@ PRINT_CONFIG_CLASS_DEFINE(
+     // Total number of perimeters.
+     ((ConfigOptionInt, wall_loops))
+     ((ConfigOptionBool, alternate_extra_wall))
++    ((ConfigOptionBool, brick_layers))
+     ((ConfigOptionFloat, minimum_sparse_infill_area))
+     ((ConfigOptionInt, internal_solid_filament_id))
+     ((ConfigOptionInt, top_surface_filament_id))
+diff --git a/src/libslic3r/PrintObject.cpp b/src/libslic3r/PrintObject.cpp
+index 925da0c5..5298e670 100644
+--- a/src/libslic3r/PrintObject.cpp
++++ b/src/libslic3r/PrintObject.cpp
+@@ -1127,6 +1127,7 @@ bool PrintObject::invalidate_state_by_config_options(
+         } else if (
+                opt_key == "wall_loops"
+             || opt_key == "alternate_extra_wall"
++            || opt_key == "brick_layers"
+             || opt_key == "top_one_wall_type"
+             || opt_key == "min_width_top_surface"
+             || opt_key == "only_one_wall_first_layer"

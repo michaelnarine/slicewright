@@ -1252,6 +1252,7 @@
     {
      "custom": null,
      "keys": [
+      "brick_layers",
       "wall_loops",
       "alternate_extra_wall",
       "detect_thin_wall"
