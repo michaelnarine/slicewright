@@ -188,6 +188,7 @@ void bind_result(nb::module_ &m)
             "write_gcode_3mf",
             [](const SliceResult &r, const std::string &path, nb::handle plate_meta) {
                 std::string plate_name;
+                bool        sliced_only = false;
                 if (!plate_meta.is_none()) {
                     if (!nb::isinstance<nb::dict>(plate_meta))
                         throw nb::type_error("plate_meta must be a dict or None");
@@ -196,7 +197,12 @@ void bind_result(nb::module_ &m)
                         if (!nb::isinstance<nb::str>(d["plate_name"]))
                             throw nb::type_error("plate_meta['plate_name'] must be a str");
                         plate_name = nb::cast<std::string>(d["plate_name"]);
-                    }  // other keys are ignored in v1 (04 section 5.1)
+                    }
+                    if (d.contains("sliced_only")) {
+                        if (!nb::isinstance<nb::bool_>(d["sliced_only"]))
+                            throw nb::type_error("plate_meta['sliced_only'] must be a bool");
+                        sliced_only = nb::cast<bool>(d["sliced_only"]);
+                    }  // other keys are ignored (04 section 5.1)
                 }
                 if (!r.plate)
                     raise(errors().EngineError, "this result has no plate data for a .gcode.3mf", {{"detail", nb::str("no plate")}});
@@ -208,7 +214,7 @@ void bind_result(nb::module_ &m)
                 std::string error;
                 {
                     nb::gil_scoped_release release;
-                    error = glue::write_gcode_3mf(*r.plate, path, plate_name);
+                    error = glue::write_gcode_3mf(*r.plate, path, plate_name, sliced_only);
                 }
                 if (!error.empty())
                     raise(errors().EngineError, error, {{"detail", nb::str("3mf")}});

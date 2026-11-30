@@ -222,7 +222,8 @@ def _write_3mf(scene, dest: str, result, plate_name: str, *, overwrite: bool, qu
     the Export panel's message and the last export folder alone; the error still raises."""
     try:
         size = core_export.atomic_write(
-            dest, lambda tmp: result.write_gcode_3mf(tmp, {"plate_name": plate_name}), overwrite=overwrite)
+            dest, lambda tmp: result.write_gcode_3mf(tmp, {"plate_name": plate_name, "sliced_only": True}),
+            overwrite=overwrite)
     except ExportError as exc:
         if not quiet:
             set_message(scene, "ERROR", f".gcode.3mf not exported: {exc}")

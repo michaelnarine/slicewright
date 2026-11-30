@@ -160,7 +160,7 @@ std::shared_ptr<PlateSnapshot> make_plate_snapshot(const Print &print, const Dyn
 
 void fail_plate_snapshots_for_tests(bool fail) { g_fail_for_tests.store(fail); }
 
-std::string write_gcode_3mf(PlateSnapshot &snap, const std::string &path, const std::string &plate_name)
+std::string write_gcode_3mf(PlateSnapshot &snap, const std::string &path, const std::string &plate_name, bool sliced_only)
 {
     // store_bbs_3mf rewrites PlateData::gcode_file from the on-disk G-code path to the in-archive name ("Metadata/plate_1.gcode",
     // bbs_3mf.cpp _add_gcode_file_to_archive) and recomputes the md5. Left alone, the next write of this snapshot finds no such
@@ -194,6 +194,8 @@ std::string write_gcode_3mf(PlateSnapshot &snap, const std::string &path, const 
         params.id_bboxes = bboxes;
         // The CLI's strategy (OrcaSlicer.cpp:7352): with G-code, quiet, split model, loaded ids, shared meshes.
         params.strategy = SaveStrategy::Silence | SaveStrategy::WithGcode | SaveStrategy::SplitModel | SaveStrategy::UseLoadedId | SaveStrategy::ShareMesh;
+        if (sliced_only)        // Bambu Studio opens such a file on its toolpaths; with a model it opens a project to slice
+            params.strategy = params.strategy | SaveStrategy::SkipModel;
         params.export_plate_idx = -1;
         if (!store_bbs_3mf(params))
             return "cannot write " + path + ": Orca's 3MF writer failed";

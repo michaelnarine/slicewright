@@ -97,6 +97,25 @@ def test_slice_info_carries_the_plate_data_the_firmware_reads(a1_file):
     assert '<nozzle id="0"' in xml                                                      # nozzle info
 
 
+def test_a_sliced_only_file_holds_the_toolpaths_and_no_model(a1_file, tmp_path):
+    """What a slicer exports for printing: Bambu Studio shows it as sliced, instead of opening a project to slice again."""
+    r, full, _ = a1_file
+    path = tmp_path / "sliced.gcode.3mf"
+    r.write_gcode_3mf(str(path), {"plate_name": "Plate A", "sliced_only": True})
+    z, whole = zipfile.ZipFile(path), zipfile.ZipFile(full)
+    assert not [n for n in z.namelist() if n.startswith("3D/Objects/")]
+    assert [n for n in whole.namelist() if n.startswith("3D/Objects/")]
+    assert "<object " not in z.read("3D/3dmodel.model").decode()
+    assert z.read("Metadata/plate_1.gcode") == whole.read("Metadata/plate_1.gcode")
+    for part in ("Metadata/plate_1.gcode.md5", "Metadata/slice_info.config", "Metadata/plate_1.png",
+                 "Metadata/project_settings.config"):
+        assert part in z.namelist(), part
+    settings = z.read("Metadata/model_settings.config").decode()
+    assert "<object " not in settings and 'value="Metadata/plate_1.gcode"' in settings and "Plate A" in settings
+    with pytest.raises(TypeError, match="sliced_only"):
+        r.write_gcode_3mf(str(path), {"sliced_only": 1})
+
+
 def test_the_plate_name_reaches_model_settings(a1_file):
     _, path, _ = a1_file
     assert "Plate A" in config_xml(zipfile.ZipFile(path), "Metadata/model_settings.config")

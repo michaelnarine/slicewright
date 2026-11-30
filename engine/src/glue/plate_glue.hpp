@@ -40,7 +40,8 @@ std::shared_ptr<PlateSnapshot> make_plate_snapshot(const Slic3r::Print &print, c
 void fail_plate_snapshots_for_tests(bool fail);
 
 // Writes the file. Returns an empty string on success, else the error. Does not touch Python. The caller must hold the
-// engine lock: the writer reads GCodeProcessor::s_IsBBLPrinter, which this sets from the snapshot.
-std::string write_gcode_3mf(PlateSnapshot &snapshot, const std::string &path, const std::string &plate_name);
+// engine lock: the writer reads GCodeProcessor::s_IsBBLPrinter, which this sets from the snapshot. ``sliced_only`` leaves
+// the model's geometry out, which makes it a sliced file rather than a project.
+std::string write_gcode_3mf(PlateSnapshot &snapshot, const std::string &path, const std::string &plate_name, bool sliced_only);
 
 } // namespace slicewright::glue

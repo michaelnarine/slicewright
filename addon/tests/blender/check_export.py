@@ -458,7 +458,9 @@ class ExportTests(unittest.TestCase):
 
     def parts(self, path):
         with zipfile.ZipFile(path) as z:
-            return set(z.namelist()), z.read("Metadata/plate_1.gcode")
+            names = set(z.namelist())
+            self.assertFalse([n for n in names if n.startswith("3D/Objects/")])   # a sliced file, not a project
+            return names, z.read("Metadata/plate_1.gcode")
 
     def hit(self):
         """Slice, let the cache write land, slice again (a hit) and let the cached preview load."""

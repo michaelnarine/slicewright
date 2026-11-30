@@ -512,6 +512,8 @@ Implemented as follows (`core/bake.py` and `core/bake_plan.py` pure numpy, tests
 ## 8. Export and send
 
 ### 8.1 Export
+The `.gcode.3mf` (export and send) is a **sliced file**: `sliced_only`, no model geometry (04 §5.1). Until 2026-11-30 it held the model, and Bambu Studio opened it as a project to be sliced again.
+
 - **G-code**: copy the engine's `out.gcode`; default name from `result.output_filename(input_basename)`.
 - **`.gcode.3mf`**: `result.write_gcode_3mf(path, plate_meta)` (04 §5.1). Firmware acceptance is tested on the hardware matrix.
 
