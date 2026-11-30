@@ -72,13 +72,20 @@ def shown(scene, space) -> bool:
     return bool(preview_props.of(scene).show_sliders)
 
 
+def nav_buttons_shown(preferences, space) -> bool:
+    """Whether this 3D view draws Blender's navigation buttons (the preference, and the view's gizmo switches)."""
+    return bool(getattr(preferences.view, "show_navigate_ui", False)
+                and getattr(space, "show_gizmo", False) and getattr(space, "show_gizmo_navigate", False))
+
+
 def geometry(context) -> ps.Geometry | None:
     area, region = context.area, context.region
     if area is None or region is None or region.type != "WINDOW":
         return None
     others = [(r.x, r.y, r.width, r.height) for r in area.regions if r.type in INSET_REGIONS]
     insets = ps.insets_from_rects((region.x, region.y, region.width, region.height), others)
-    return ps.make_geometry(region.width, region.height, context.preferences.system.ui_scale, insets)
+    return ps.make_geometry(region.width, region.height, context.preferences.system.ui_scale, insets,
+                            nav_buttons_shown(context.preferences, context.space_data))
 
 
 def view_state(context) -> View | None:

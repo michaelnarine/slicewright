@@ -40,6 +40,27 @@ def _model_changed(self, context) -> None:
     runtime.tag_redraw()
 
 
+def _count(group, moves: bool) -> int | None:
+    """Layers of the scene's result, or moves in its top visible layer; ``None`` without a result."""
+    rt = runtime.get(group.id_data)
+    if rt is None or nav.layer_count(rt.layers) == 0:
+        return None
+    if not moves:
+        return nav.layer_count(rt.layers)
+    return nav.layer_len(rt.layers, nav.clamp(group.scrub(), rt.layers).hi)
+
+
+def _numbered(attr: str, name: str, description: str, moves: bool = False):
+    """A 1-based view of the 0-based property ``attr``, for the panel's number field (nothing of its own is stored)."""
+    def get(self):
+        return nav.shown_number(getattr(self, attr), _count(self, moves))
+
+    def set_(self, value):
+        setattr(self, attr, nav.index_from_number(value, _count(self, moves)))
+
+    return IntProperty(name=name, min=1, get=get, set=set_, options={'SKIP_SAVE'}, description=description)
+
+
 class SLICEWRIGHT_PG_preview(bpy.types.PropertyGroup):
     view_type: EnumProperty(name="View", items=VIEW_ITEMS, default="feature", update=_view_changed)
     layer_lo: IntProperty(name="Bottom layer", min=0, default=0, update=_redraw,
@@ -50,6 +71,10 @@ class SLICEWRIGHT_PG_preview(bpy.types.PropertyGroup):
                               description="Show only the first moves of the top layer")
     move_pos: IntProperty(name="Move", min=0, default=0, update=_redraw,
                           description="Last visible move inside the top layer")
+    layer_lo_number: _numbered("layer_lo", "Bottom layer", "First visible layer (the first layer is 1)")
+    layer_hi_number: _numbered("layer_hi", "Top layer", "Last visible layer (the first layer is 1)")
+    move_number: _numbered("move_pos", "Move", "Last visible move inside the top layer (the first move is 1)",
+                           moves=True)
     show_sliders: BoolProperty(
         name="Layer sliders", default=True, update=_redraw,
         description="Draw the layer range slider (right edge) and the move slider (bottom edge) over the 3D view. "

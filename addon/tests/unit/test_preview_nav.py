@@ -65,3 +65,18 @@ def test_every_view_has_a_shader_mode_and_unknown_raises():
     assert all(pd.shader_mode_for(v) in (0, 1, 2) for v in pd.VIEW_MODES)
     with pytest.raises(ValueError):
         pd.shader_mode_for("bogus")
+
+
+def test_shown_numbers_start_at_one_and_never_pass_the_last():
+    assert nav.shown_number(0) == 1
+    assert nav.shown_number(4, 10) == 5
+    assert nav.shown_number(100000, 10) == 10
+    assert nav.shown_number(-3, 10) == 1
+    assert nav.shown_number(7, None) == 8
+
+
+def test_a_typed_number_becomes_an_index_inside_the_table():
+    assert nav.index_from_number(1) == 0
+    assert nav.index_from_number(0, 10) == 0
+    assert nav.index_from_number(99, 10) == 9
+    assert nav.index_from_number(99) == 98

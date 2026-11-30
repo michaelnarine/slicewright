@@ -30,6 +30,9 @@ MOVE_KINDS = (MOVE_THUMB, MOVE_TRACK)
 
 # Sizes in UI units (multiplied by the scale)
 MARGIN_RIGHT = 20.0           # track centre from the right edge of the free viewport
+# With Blender's navigation buttons on (zoom, pan, camera, perspective: a 28-unit column centred about 24 units in
+# from that edge) the track moves left of them, so neither covers the other.
+MARGIN_RIGHT_NAV = 60.0
 THUMB_R = 8.0
 TRACK_W = 4.0
 HIT_HALF = 14.0               # half width of the clickable column / half height of the clickable move row
@@ -98,12 +101,14 @@ def insets_from_rects(region: tuple, others) -> Insets:
     return Insets(left, right, top, bottom)
 
 
-def make_geometry(width: float, height: float, scale: float, insets: Insets = Insets()) -> Geometry:
-    """Place both sliders in a ``width`` x ``height`` viewport region."""
+def make_geometry(width: float, height: float, scale: float, insets: Insets = Insets(),
+                  nav_buttons: bool = False) -> Geometry:
+    """Place both sliders in a ``width`` x ``height`` viewport region. ``nav_buttons``: the viewport draws its
+    navigation buttons down the right edge."""
     s = max(scale, 0.25)
     free_l, free_r = insets.left, width - insets.right
     free_b, free_t = insets.bottom, height - insets.top
-    track_x = free_r - MARGIN_RIGHT * s
+    track_x = free_r - (MARGIN_RIGHT_NAV if nav_buttons else MARGIN_RIGHT) * s
     y0 = free_b + RESERVE_BOTTOM_LAYER * s
     y1 = free_t - RESERVE_TOP * s
     show_layers = (y1 - y0) >= MIN_TRACK * s and track_x - free_l > 120.0 * s

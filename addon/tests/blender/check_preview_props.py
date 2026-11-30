@@ -68,6 +68,25 @@ class PreviewPropsTests(unittest.TestCase):
         ops(target="MOVE", delta=1000)
         self.assertFalse(self.p.scrub_moves)                      # back to the whole layer
 
+    def test_the_number_fields_count_from_one_and_stay_inside_the_result(self):
+        n = len(self.rt.layers["z"])
+        p = self.p
+        p.layer_lo, p.layer_hi = 0, n - 1
+        self.assertEqual((p.layer_lo_number, p.layer_hi_number), (1, n))
+        p.layer_hi_number = 1
+        self.assertEqual(p.layer_hi, 0)
+        p.layer_hi_number = n + 50
+        self.assertEqual((p.layer_hi, p.layer_hi_number), (n - 1, n))
+        p.layer_lo_number = 0                                     # below the first layer
+        self.assertEqual((p.layer_lo, p.layer_lo_number), (0, 1))
+        p.layer_hi = 99999                                        # a stale value still shows a real layer
+        self.assertEqual(p.layer_hi_number, n)
+        moves = int(self.rt.layers["last"][n - 1] - self.rt.layers["first"][n - 1]) + 1
+        p.move_number = moves + 9
+        self.assertEqual((p.move_pos, p.move_number), (moves - 1, moves))
+        p.move_number = 3
+        self.assertEqual(p.move_pos, 2)
+
     def test_operator_is_unavailable_without_a_result(self):
         self.runtime.put(self.scene, None)
         self.assertFalse(bpy.ops.slicewright.preview_step.poll())

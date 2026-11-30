@@ -114,6 +114,25 @@ class SliderTests(ModeBase):
         self.assertTrue(self.p.scrub_moves)
         self.assertEqual(self.p.move_pos, s.pos)
 
+    def test_navigation_buttons_count_only_when_the_view_draws_them(self):
+        shown = self.sliders.nav_buttons_shown
+
+        class Prefs:
+            class view:
+                show_navigate_ui = True
+
+        space = Space()
+        space.show_gizmo = space.show_gizmo_navigate = True
+        self.assertTrue(shown(Prefs, space))
+        space.show_gizmo = False
+        self.assertFalse(shown(Prefs, space))
+        space.show_gizmo, space.show_gizmo_navigate = True, False
+        self.assertFalse(shown(Prefs, space))
+        space.show_gizmo_navigate = True
+        Prefs.view.show_navigate_ui = False
+        self.assertFalse(shown(Prefs, space))
+        self.assertFalse(shown(Prefs, None))
+
     def test_registration_state_is_added_and_fully_removed(self):
         self.assertIsNotNone(self.sliders._handle)
         self.assertTrue(bpy.app.timers.is_registered(self.modal.ensure))

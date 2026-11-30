@@ -304,6 +304,8 @@ def clear_objects():
 
 
 def put_on_plate(*objs):
+    from slicewright.blender import mode
+    mode.set_mode(bpy.context.scene, "PREPARE")        # an earlier step may have left Preview, where plate edits are off
     win, area, _ = view3d()
     bpy.ops.object.select_all(action="DESELECT") if bpy.context.object else None
     for o in objs:
@@ -475,7 +477,7 @@ def _settings_shot(name, mode, desc, page="Strength", groups=True, text=""):
     sw.settings_filter = text
     from slicewright.core import settings_view as sv
     set_sections(sv.FAVOURITES_ID, *page_ids("process", page, groups))
-    r = yield from shot(name, desc, panels={"settings", "printer"})
+    r = yield from shot(name, desc, panels={"settings"})        # alone, so the rows are on screen at any UI scale
     sw.settings_filter = ""
     return r
 
@@ -658,7 +660,7 @@ def _segmented_shot(name, page_name, desc, text=""):
             [(k, len(choice.option_labels(cfg, k))) for k in page.keys() if choice.style_of(cfg, k) == "segmented"])
     sw.settings_filter = text
     set_sections(*page_ids("process", page_name))
-    r = yield from shot(name, desc, panels={"settings", "printer"})
+    r = yield from shot(name, desc, panels={"settings"})        # alone, so the rows are on screen at any UI scale
     sw.settings_filter = ""
     prefs.settings_mode = "advanced"
     return r
@@ -728,6 +730,153 @@ def s_preview_model_shown():
     from slicewright.blender.preview import props as pprops
     pprops.of(bpy.context.scene).model_display = "HIDDEN"
     return r
+
+
+def _meshes_shown():
+    """Per 3D view of every screen: (screen name, whether meshes are shown)."""
+    return [(sc.name, bool(sp.show_object_viewport_mesh)) for sc in bpy.data.screens for a in sc.areas
+            if a.type == "VIEW_3D" for sp in a.spaces if sp.type == "VIEW_3D"]
+
+
+def s_preview_model_new_views():
+    """Views made while the Preview hides the model (maximise, split, a new workspace) copy the hidden state; back in
+    Prepare every one of them must show the model again."""
+    from slicewright.blender import mode
+    from slicewright.blender.preview import props as pprops
+    results = {}
+
+    def prepare():
+        mode.set_mode(window().scene, "PREPARE")
+        redraw_all()
+        yield 0.8
+
+    def preview():
+        why = mode.set_mode(window().scene, "PREVIEW")
+        if why:
+            raise Skip(why)
+        pprops.of(window().scene).model_display = "HIDDEN"
+        redraw_all()
+        yield 0.8
+
+    def op(name, area=None, **kw):
+        win = window()
+        extra = {"area": area, "region": next(r for r in area.regions if r.type == "WINDOW")} if area else {}
+        with bpy.context.temp_override(window=win, screen=win.screen, **extra):
+            getattr(bpy.ops.screen, name)(**kw)
+
+    def hidden_here():
+        return [n for n, shown in _meshes_shown() if not shown]
+
+    yield from prepare()
+    if window().screen.show_fullscreen:
+        op("back_to_previous")
+        yield 0.6
+    # 1. maximise the view while hidden, then Prepare there, then restore the layout
+    yield from preview()
+    op("screen_full_area", view3d()[1])
+    yield 0.8
+    yield from prepare()
+    results["maximised_view_in_prepare"] = (view3d()[2].show_object_viewport_mesh, True)
+    op("back_to_previous")
+    yield 0.8
+    results["after_unmaximise"] = (hidden_here(), [])
+    # 2. split the view while hidden
+    yield from preview()
+    before = len(window().screen.areas)
+    op("area_split", view3d()[1], direction="VERTICAL", factor=0.5)
+    yield 0.8
+    results["split_made_a_view"] = (len(window().screen.areas), before + 1)
+    yield from prepare()
+    results["after_split_in_prepare"] = (hidden_here(), [])
+    new = [a for a in window().screen.areas if a.type == "VIEW_3D"][-1]
+    op("area_close", new)
+    yield 0.6
+    # 3. add the Slicer workspace while hidden
+    yield from preview()
+    win = window()
+    with bpy.context.temp_override(window=win, workspace=win.workspace, screen=win.screen):
+        bpy.ops.slicewright.workspace_add()
+    ws = bpy.data.workspaces["Slicer"]
+    yield from wait_for(lambda: ws.get("slicewright_built") == 1, "the Slicer workspace layout", 30.0)
+    yield 1.0
+    yield from prepare()
+    results["new_workspace_in_prepare"] = (view3d()[2].show_object_viewport_mesh, True)
+    results["every_view_in_prepare"] = (hidden_here(), [])
+    win = window()
+    with bpy.context.temp_override(window=win, workspace=win.workspace, screen=win.screen):
+        bpy.ops.slicewright.workspace_remove()
+    yield 1.0
+    maximise_viewport()
+    tidy_viewport()
+    redraw_all()
+    yield 0.5
+    MANIFEST.setdefault("notes", {})["model_new_views"] = {k: [str(v[0]), str(v[1])] for k, v in results.items()}
+    bad = {k: v for k, v in results.items() if v[0] != v[1]}
+    if bad:
+        raise Skip("the model stayed hidden: " + str(bad))
+    STATE["desc"] = "Views made while the model is hidden show it again in Prepare"
+    return []
+
+
+def s_preview_model_reopen():
+    """Save a file while the Preview hides the model, then really open it again. The file on disk must not carry the
+    hiding (read by a second Blender without the add-on), the session keeps hiding after the save, and the reopened
+    file comes back with its cached slice and the model hidden again, then shows it in Prepare."""
+    from slicewright.blender import mode
+    from slicewright.blender.preview import props as pprops, runtime
+
+    def state():
+        space = view3d()[2]
+        scene = window().scene
+        return {"mesh_filter": bool(space.show_object_viewport_mesh), "mode": scene.slicewright.mode,
+                "preview": runtime.get(scene) is not None}
+
+    why = mode.set_mode(bpy.context.scene, "PREVIEW")
+    if why:
+        raise Skip(why)
+    pprops.of(bpy.context.scene).model_display = "HIDDEN"
+    redraw_all()
+    yield 0.8
+    results = {"hidden_before_save": (state()["mesh_filter"], False)}
+    old_rt = runtime.get(bpy.context.scene)
+    path = os.path.join(OUT, "model_hidden.blend")
+    with bpy.context.temp_override(window=window()):
+        bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
+    redraw_all()
+    yield 0.8
+    results["session_still_hidden_after_save"] = (state()["mesh_filter"], False)
+    probe = ("import bpy; print('PROBE', all(s.show_object_viewport_mesh for sc in bpy.data.screens for a in sc.areas "
+             "for s in a.spaces if s.type == 'VIEW_3D'))")
+    out = subprocess.run([bpy.app.binary_path, "-b", "--factory-startup", path, "--python-expr", probe],
+                         capture_output=True, text=True, timeout=120).stdout
+    results["file_on_disk_has_the_model_visible"] = ("PROBE True" in out, True)
+    with bpy.context.temp_override(window=window()):
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=True)
+    yield 1.0
+    yield from wait_for(lambda: runtime.get(window().scene) is not None
+                        and runtime.get(window().scene).controller.done, "the cached slice of the reopened file", 60.0)
+    redraw_all()
+    yield 1.0
+    after = state()
+    log("reopened", after)
+    results["reopened_the_saved_file"] = (os.path.basename(bpy.data.filepath), os.path.basename(path))
+    results["reopened_result_is_new"] = (runtime.get(window().scene) is not old_rt, True)
+    results["reopened_in_preview"] = (after["mode"], "PREVIEW")
+    results["reopened_model_hidden_again"] = (after["mesh_filter"], False)
+    files = yield from shot("preview_model_reopened", "The saved file opened again: the cached slice is back and the "
+                            "model is hidden", panels={"preview"})
+    mode.set_mode(window().scene, "PREPARE")
+    redraw_all()
+    yield 0.8
+    results["prepare_shows_the_model"] = (state()["mesh_filter"], True)
+    files += (yield from shot("preview_model_reopened_prepare", "Prepare after reopening: the model is visible",
+                              panels={"preview"}))
+    MANIFEST.setdefault("notes", {})["model_reopen"] = {k: [str(v[0]), str(v[1])] for k, v in results.items()}
+    bad = {k: v for k, v in results.items() if v[0] != v[1]}
+    if bad:
+        raise Skip("save and reopen did not behave: " + str(bad))
+    STATE["desc"] = "Save while the model is hidden, reopen, return to Prepare"
+    return files
 
 
 def s_preview_layers_features():
@@ -872,6 +1021,113 @@ def s_preview_sliders():
     if bad:
         raise Skip("simulated slider events did not behave: " + str(bad))
     return files
+
+
+def s_preview_sliders_navigate():
+    """The sliders with Blender's navigation gizmo and its four buttons switched on: nothing may sit on top of them."""
+    from slicewright.blender import mode
+    from slicewright.blender.preview import props as pprops
+    why = mode.set_mode(bpy.context.scene, "PREVIEW")
+    if why:
+        raise Skip(why)
+    p = pprops.of(bpy.context.scene)
+    n = STATE["layers"]
+    p.show_sliders = True
+    p.layer_lo, p.layer_hi = 0, n - 1
+    p.scrub_moves = False
+    view = bpy.context.preferences.view
+    _, _, space = view3d()
+    before = (view.show_navigate_ui, space.show_gizmo, space.show_gizmo_navigate)
+    view.show_navigate_ui = space.show_gizmo = space.show_gizmo_navigate = True
+    set_view((BED[0] + 30, BED[1], 8), (55, 0, 20), 110)
+    files = []
+    try:
+        files += (yield from shot("preview_sliders_navigate", "Navigation gizmo and buttons on, sidebar open: the layer "
+                                  "slider keeps clear of them", panels={"preview"}))
+        space.show_region_ui = False
+        files += (yield from shot("preview_sliders_navigate_nosidebar", "The same with the sidebar closed", panels={"preview"}))
+        view.show_navigate_ui = False
+        files += (yield from shot("preview_sliders_navigate_nobuttons", "Buttons off, gizmo on (the dev launcher), sidebar closed",
+                                  panels={"preview"}))
+    finally:
+        space.show_region_ui = True
+        view.show_navigate_ui, space.show_gizmo, space.show_gizmo_navigate = before
+    STATE["desc"] = "The sliders beside Blender's navigation gizmo and buttons"
+    return files
+
+
+def s_preview_sliders_workspace():
+    """The sliders in the Slicer workspace, gizmos and navigation buttons on as a user has them: real events drag the
+    top thumb and the move thumb."""
+    from slicewright.blender import mode
+    from slicewright.blender.preview import props as pprops, slider_modal, sliders
+    from slicewright.core import preview_slider as ps
+    win = window()
+    with bpy.context.temp_override(window=win, screen=win.screen):
+        if win.screen.show_fullscreen:
+            bpy.ops.screen.back_to_previous()
+    yield 0.5
+    win = window()
+    with bpy.context.temp_override(window=win, workspace=win.workspace, screen=win.screen):
+        bpy.ops.slicewright.workspace_add()
+    ws = bpy.data.workspaces["Slicer"]
+    yield from wait_for(lambda: ws.get("slicewright_built") == 1, "the Slicer workspace layout", 30.0)
+    yield 1.0
+    view = bpy.context.preferences.view
+    nav_before = view.show_navigate_ui
+    view.show_navigate_ui = True
+    try:
+        why = mode.set_mode(window().scene, "PREVIEW")
+        if why:
+            raise Skip(why)
+        p = pprops.of(window().scene)
+        n = STATE["layers"]
+        p.show_sliders = True
+        p.layer_lo, p.layer_hi, p.scrub_moves = 0, n - 1, False
+        win, area, space = view3d()
+        space.show_gizmo = space.show_gizmo_navigate = True
+        set_view((BED[0] + 30, BED[1], 8), (55, 0, 20), 110)
+        redraw_all()
+        yield 1.0
+        key = (win.as_pointer(), area.as_pointer())
+        yield from wait_for(lambda: key in slider_modal.running(), "the slider modal in the workspace view", 10.0)
+        region = next(r for r in area.regions if r.type == "WINDOW")
+        with bpy.context.temp_override(window=win, area=area, region=region):
+            g = sliders.geometry(bpy.context)
+
+        def drag(a, b):
+            for kind, value, at in (("MOUSEMOVE", "NOTHING", a), ("LEFTMOUSE", "PRESS", a),
+                                    ("MOUSEMOVE", "NOTHING", b), ("LEFTMOUSE", "RELEASE", b)):
+                _sim(win, region, kind, value, at[0], at[1])
+                yield 0.35
+
+        results = {}
+        yield from drag((g.track_x, ps.layer_to_y(g, n - 1, n)), (g.track_x, ps.layer_to_y(g, n // 2, n)))
+        results["drag_top"] = (p.layer_hi, n // 2)
+        results["panel_number"] = (p.layer_hi_number, n // 2 + 1)
+        yield from drag((g.move_x1, g.move_y), ((g.move_x0 + g.move_x1) / 2, g.move_y))
+        results["drag_move"] = (bool(p.scrub_moves), True)
+        redraw_all()
+        yield 0.8
+        path = os.path.join(OUT, "preview_sliders_workspace.png")
+        with bpy.context.temp_override(window=win, screen=win.screen):
+            bpy.ops.screen.screenshot(filepath=path)
+        MANIFEST.setdefault("notes", {})["workspace_slider_events"] = {k: [str(v[0]), str(v[1])]
+                                                                        for k, v in results.items()}
+        bad = {k: v for k, v in results.items() if v[0] != v[1]}
+        if bad:
+            raise Skip("simulated slider events did not behave in the workspace: " + str(bad))
+    finally:
+        view.show_navigate_ui = nav_before
+        win = window()
+        with bpy.context.temp_override(window=win, workspace=win.workspace, screen=win.screen):
+            bpy.ops.slicewright.workspace_remove()
+        yield 1.0
+        maximise_viewport()
+        tidy_viewport()
+        redraw_all()
+    STATE["desc"] = "The sliders dragged in the Slicer workspace, navigation buttons on"
+    return [os.path.basename(path)]
 
 
 def s_preview_sliders_hidden():
@@ -1045,14 +1301,14 @@ STEPS = [
     ("settings_collapsed", s_settings_collapsed), ("settings_groups", s_settings_groups), ("settings_expanded", s_settings_expanded),
     ("settings_favourites", s_settings_favourites), ("settings_search", s_settings_search), ("settings_wide", s_settings_wide), ("slicer_workspace", s_slicer_workspace), ("settings_segmented", s_settings_segmented), ("settings_segmented_three", s_settings_segmented_three),
     ("sliced_preview", s_sliced_preview), ("preview_model_hidden", s_preview_model_hidden), ("preview_model_ghost", s_preview_model_ghost),
-    ("preview_model_shown", s_preview_model_shown), ("preview_sliders", s_preview_sliders), ("preview_sliders_hidden", s_preview_sliders_hidden), ("preview_layers_features", s_preview_layers_features),
+    ("preview_model_shown", s_preview_model_shown), ("preview_sliders", s_preview_sliders), ("preview_sliders_navigate", s_preview_sliders_navigate), ("preview_sliders_workspace", s_preview_sliders_workspace), ("preview_sliders_hidden", s_preview_sliders_hidden), ("preview_layers_features", s_preview_layers_features),
     ("mode_switch_preview", s_mode_switch_preview), ("mode_switch_prepare", s_mode_switch_prepare),
     ("export_panel", s_export_panel), ("send_panel_gate_off", s_send_panel_gate_off),
     ("send_panel_gate_on", s_send_panel_gate_on), ("bake_panel", s_bake_panel), ("baked_result", s_baked_result),
     ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers),
-    ("preview_sliders_unregister", s_preview_sliders_unregister),
+    ("preview_model_new_views", s_preview_model_new_views), ("preview_model_reopen", s_preview_model_reopen), ("preview_sliders_unregister", s_preview_sliders_unregister),
 ]
-NEEDS_SLICE = {"preview_sliders", "preview_sliders_hidden", "preview_sliders_unregister", "slicer_workspace", "plate_mesh_preview", "preview_model_hidden", "preview_model_ghost", "preview_model_shown", "preview_layers_features", "mode_switch_preview", "mode_switch_prepare", "export_panel",
+NEEDS_SLICE = {"preview_model_new_views", "preview_model_reopen", "preview_sliders_workspace", "preview_sliders", "preview_sliders_navigate", "preview_sliders_hidden", "preview_sliders_unregister", "slicer_workspace", "plate_mesh_preview", "preview_model_hidden", "preview_model_ghost", "preview_model_shown", "preview_layers_features", "mode_switch_preview", "mode_switch_prepare", "export_panel",
                "send_panel_gate_off", "send_panel_gate_on", "bake_panel", "baked_result"}
 
 
@@ -1145,8 +1401,8 @@ def start():
         finally:
             bpy.ops.wm.quit_blender()
 
-    bpy.app.timers.register(tick, first_interval=2.5)
-    bpy.app.timers.register(watchdog, first_interval=WATCHDOG_S)
+    bpy.app.timers.register(tick, first_interval=2.5, persistent=True)      # persistent: a step opens a file
+    bpy.app.timers.register(watchdog, first_interval=WATCHDOG_S, persistent=True)
 
 
 start()

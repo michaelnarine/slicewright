@@ -39,6 +39,21 @@ def clamp(s: Scrub, layers: Mapping[str, np.ndarray]) -> Scrub:
     return Scrub(lo, hi, pos)
 
 
+# Layers and moves are indexed from 0 here and in the stored settings; people see them numbered from 1, as in Bambu
+# Studio and Orca (the sliders' labels and the panels' number fields).
+
+def shown_number(index: int, count: int | None = None) -> int:
+    """The number shown for a stored 0-based ``index``; with a ``count``, never past the last one."""
+    number = max(int(index), 0) + 1
+    return min(number, count) if count else number
+
+
+def index_from_number(number: int, count: int | None = None) -> int:
+    """The 0-based index for a typed ``number``, kept inside ``count`` entries when that is known."""
+    index = max(int(number) - 1, 0)
+    return min(index, count - 1) if count else index
+
+
 def full(layers: Mapping[str, np.ndarray]) -> Scrub:
     return Scrub(0, max(layer_count(layers) - 1, 0), None)
 

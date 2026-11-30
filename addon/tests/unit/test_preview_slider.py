@@ -226,3 +226,14 @@ def test_shapes():
     xs, ys = [p[0] for p in rr], [p[1] for p in rr]
     assert min(xs) == pytest.approx(0) and max(xs) == pytest.approx(40) and min(ys) == pytest.approx(0)
     assert max(ys) == pytest.approx(10)
+
+
+def test_the_navigation_buttons_push_the_layer_track_left_of_them():
+    plain = ps.make_geometry(1200, 800, 2.0)
+    beside = ps.make_geometry(1200, 800, 2.0, nav_buttons=True)
+    assert beside.track_x == 1200 - ps.MARGIN_RIGHT_NAV * 2.0
+    assert beside.track_x < plain.track_x
+    # The buttons' column reaches 39 units in from the edge; the slider's backing is 15 units wide on each side.
+    assert beside.track_x + 15.0 * 2.0 < 1200 - 39.0 * 2.0
+    assert (beside.track_y0, beside.track_y1) == (plain.track_y0, plain.track_y1)
+    assert beside.move_x1 <= beside.track_x - 15.0 * 2.0

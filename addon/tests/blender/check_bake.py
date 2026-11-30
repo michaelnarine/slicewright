@@ -280,6 +280,8 @@ class BakeTests(unittest.TestCase):
         first_role = int(np.bincount(res.moves["role"][res.moves["type"] == self.registry.state.status.module.enums()["move_type"]["Extrude"]]).argmax())
         st.travel = False
         st.layer_lo, st.layer_hi = 0, 100000
+        self.assertEqual((st.layer_lo_number, st.layer_hi_number),                # shown from 1, never past the last
+                         (1, len(res.layers["z"])))
         st.roles = [i == first_role for i in range(32)]
         self.bake(replace=True)
         ob = self.obj()

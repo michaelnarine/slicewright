@@ -10,6 +10,7 @@ import bpy
 
 from ...core import bake_plan as bp
 from ...core import preview_legend as legend
+from ...core import preview_nav as nav
 from ...names import PACKAGE_ID, TAB_NAME, panel_order
 from .. import bake_data, bake_pg, baking, registry
 from ..preview import props as preview_props
@@ -37,11 +38,11 @@ def draw_bake(layout, context) -> None:
     col.prop(st, "use_preview")
     if rt is not None and st.use_preview:
         p = preview_props.of(scene)
-        s = p.scrub()
-        col.label(text=f"Layers {s.lo} to {s.hi}" + (", scrubbed" if s.pos is not None else "") + " (Preview)")
+        s = nav.clamp(p.scrub(), rt.layers)
+        col.label(text=f"Layers {nav.shown_number(s.lo)} to {nav.shown_number(s.hi)}" + (", scrubbed" if s.pos is not None else "") + " (Preview)")
     elif rt is not None:
-        col.prop(st, "layer_lo")
-        col.prop(st, "layer_hi")
+        col.prop(st, "layer_lo_number")
+        col.prop(st, "layer_hi_number")
         stats = rt.result.stats
         rows = legend.legend_rows(stats, registry.state.status.module.enums()["role"])
         box = col.box()

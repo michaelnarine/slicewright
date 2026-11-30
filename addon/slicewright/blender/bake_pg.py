@@ -8,7 +8,25 @@ annotations without this module's globals (see ``props.py``).
 import bpy
 from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, IntProperty
 
-from ..core import bake, bake_plan as bp
+from ..core import bake, bake_plan as bp, preview_nav as nav
+
+
+def _layer_count():
+    """Layers of the current scene's result, or None without one."""
+    from .preview import runtime
+    rt = runtime.get(bpy.context.scene)
+    return (nav.layer_count(rt.layers) or None) if rt is not None else None
+
+
+def _numbered(attr, name, description):
+    """A 1-based view of the 0-based property ``attr``, for the panel's number field."""
+    def get(self):
+        return nav.shown_number(getattr(self, attr), _layer_count())
+
+    def set_(self, value):
+        setattr(self, attr, nav.index_from_number(value, _layer_count()))
+
+    return IntProperty(name=name, min=1, get=get, set=set_, options={'SKIP_SAVE'}, description=description)
 
 
 class SLICEWRIGHT_PG_Bake(bpy.types.PropertyGroup):
@@ -21,6 +39,8 @@ class SLICEWRIGHT_PG_Bake(bpy.types.PropertyGroup):
         description="Bake what the Preview shows: its layer range, scrub position and visible features")
     layer_lo: IntProperty(name="Bottom layer", min=0, default=0, description="First layer to bake (0-based)")
     layer_hi: IntProperty(name="Top layer", min=0, default=100000, description="Last layer to bake (0-based)")
+    layer_lo_number: _numbered("layer_lo", "Bottom layer", "First layer to bake (the first layer is 1)")
+    layer_hi_number: _numbered("layer_hi", "Top layer", "Last layer to bake (the first layer is 1)")
     roles: BoolVectorProperty(name="Features", size=32, default=(True,) * 32,
                               description="Feature types to bake (extrusions)")
     travel: BoolProperty(name="Travel moves", default=False,
