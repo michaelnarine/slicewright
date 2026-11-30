@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from ..core import bed_type, relief
+from ..core import bed_type, relief, skin
 from ..core.profiles import edits
 from ..engine.jobs import SliceRequest
 from . import config_pg, extract, library, user_presets
@@ -118,29 +118,42 @@ def project_overrides(pg, printer: dict, filaments: list[dict]) -> dict:
     }
 
 
-_curved: dict = {}          # the last curved-layer preparation: staleness asks again after every edit
+_shaped: dict = {}          # the last curved-layer or skin preparation: staleness asks again after every edit
+
+SKIN_PROCESS_KEYS = ("layer_height", "initial_layer_print_height", "top_surface_line_width", "line_width")
+SKIN_PRINTER_KEYS = ("nozzle_height", "nozzle_diameter", "extruder_clearance_radius")
 
 
-def curved(sw, process: dict, objects: list):
-    """What curved layers make of the request (``relief.Applied``), or ``None`` when they are off. Raises
-    :class:`InputError` when the plate cannot be sliced that way."""
-    if not sw.curved_layers:
+def shaped(sw, printer: dict, process: dict, objects: list):
+    """What curved layers or the non-planar top skin make of the request (``relief.Applied`` or ``skin.Applied``), or
+    ``None`` when both are off. Raises :class:`InputError` when the plate cannot be sliced that way."""
+    if not (sw.curved_layers or sw.top_skin):
         return None
+    if sw.curved_layers and sw.top_skin:
+        raise InputError("Choose Curved layers or Non-planar top skin, not both")
     for ob in objects:
         if not ob.key:
             ob.compute_key()
-    key = (tuple(o.key for o in objects), str(process.get("initial_layer_print_height")))
-    if _curved.get("key") != key:
+    if sw.curved_layers:
+        name, added = "Curved layers", (relief.KEY, "enable_arc_fitting")
+        settings = str(process.get("initial_layer_print_height"))
+        run = lambda: relief.apply(process, objects)
+    else:
+        name, added = "Non-planar top skin", (skin.KEY,)
+        settings = str((sw.skin_layers, [process.get(k) for k in SKIN_PROCESS_KEYS],
+                        [printer.get(k) for k in SKIN_PRINTER_KEYS]))
+        run = lambda: skin.apply(printer, process, objects, sw.skin_layers)
+    key = (name, tuple(o.key for o in objects), settings)
+    if _shaped.get("key") != key:
         try:
-            done = relief.apply(process, objects)
-        except relief.ReliefError as exc:
-            raise InputError(f"Curved layers: {exc}") from exc
+            done = run()
+        except (relief.ReliefError, skin.SkinError) as exc:
+            raise InputError(f"{name}: {exc}") from exc
         for ob in done.objects:
             ob.compute_key()
-        _curved.update(key=key, done=done)
-    done = _curved["done"]
-    extra = {k: done.process[k] for k in (relief.KEY, "enable_arc_fitting")}
-    return replace(done, process={**process, **extra})
+        _shaped.update(key=key, done=done)
+    done = _shaped["done"]
+    return replace(done, process={**process, **{k: done.process[k] for k in added}})
 
 
 def build_request(context, threads: int = 0) -> SliceRequest:
@@ -150,9 +163,10 @@ def build_request(context, threads: int = 0) -> SliceRequest:
     extraction = extract.check_plate(context)
     objects, issues = extraction.objects, list(extraction.issues)
     keys = preset_keys(scene.slicewright, printer, process, filaments)
-    bent = curved(scene.slicewright, process, objects) if objects else None
-    if bent is not None:
-        process, objects = bent.process, bent.objects
-        issues.append(extract.issue("info", "curved_layers", bent.note, objects[0].name))
+    changed = shaped(scene.slicewright, printer, process, objects) if objects else None
+    if changed is not None:
+        process, objects = changed.process, changed.objects
+        code = "curved_layers" if scene.slicewright.curved_layers else "top_skin"
+        issues.append(extract.issue("info", code, changed.note, objects[0].name))
     return SliceRequest(printer, process, filaments, objects, project=project_overrides(scene.slicewright, printer, filaments),
                         threads=threads, preset_keys=keys, issues=issues, tag=scene.name)

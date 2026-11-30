@@ -100,6 +100,14 @@ class SLICEWRIGHT_PG_Scene(bpy.types.PropertyGroup):
                     "flattened for slicing and the toolpaths are bent back. The base must be at least twice as tall "
                     "as the relief. Not print tested")
 
+    top_skin: BoolProperty(
+        name="Non-planar top skin (experimental)", default=False, update=staleness.inputs_changed,
+        description="Print the one object on the plate with flat layers, then finish its gently sloped top with curved "
+                    "layers. How steep they may be comes from the printer's nozzle height. Not print tested")
+    skin_layers: IntProperty(
+        name="Skin layers", default=3, min=1, max=8, update=staleness.inputs_changed,
+        description="How many curved layers the top skin has")
+
     preview: PointerProperty(type=preview_props.SLICEWRIGHT_PG_preview)
 
     # Slice job runtime state (03 sections 2.1 and 6). Blender's SKIP_SAVE does not keep a property

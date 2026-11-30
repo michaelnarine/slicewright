@@ -14,6 +14,7 @@ from __future__ import annotations
 _GROUPS = {
     ("process", "Quality"): [
         ("z_warp_field", "string", "", {"mode": "develop"}),
+        ("z_skin_paths", "string", "", {"mode": "develop"}),
         ("zaa_enabled", "bool", "0", {"mode": "expert", "scope": "region"}),
         ("zaa_min_z", "float", "0.05", {"min": 0, "mode": "expert", "scope": "region"}),
         ("zaa_minimize_perimeter_height", "float", "35", {"min": 0, "max": 90, "mode": "expert", "scope": "region"}),
@@ -180,6 +181,7 @@ _GROUPS = {
         ("flush_into_objects", "bool", "0", {"mode": "advanced"}),
     ],
     ("printer", "Extruder"): [
+        ("nozzle_height", "float", "2.5", {"min": 0, "mode": "develop"}),
         ("use_firmware_retraction", "bool", "0", {"mode": "advanced"}),
         ("retraction_length", "floats", "0.8", {"min": 0}),
         ("retraction_speed", "floats", "30", {"min": 0}),

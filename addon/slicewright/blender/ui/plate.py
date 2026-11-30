@@ -5,7 +5,7 @@ from __future__ import annotations
 import bpy
 
 from ... import prefs
-from ...core import units as core_units
+from ...core import skin, units as core_units
 from ...names import OP_PREFIX, TAB_NAME, panel_order
 from .. import bed_source, volume
 from ..units import scene_mm_per_bu
@@ -68,6 +68,14 @@ class SLICEWRIGHT_PT_plate(bpy.types.Panel):
             col = layout.box().column(align=True)
             draw_wrapped(col, "One object with a gently curved top (10 degrees at most), standing on a base at least "
                               "twice as tall as the relief. Not print tested.", "INFO", indent=2)
+        layout.prop(props, "top_skin")
+        if props.top_skin:
+            layout.prop(props, "skin_layers")
+            limit, nozzle = skin.slope_limit({"nozzle_height": getattr(props.printer_edits, "nozzle_height", None)})
+            col = layout.box().column(align=True)
+            draw_wrapped(col, f"Curved layers on slopes up to {limit:.1f} degrees, from a nozzle height of {nozzle:g} mm "
+                              f"and an assumed print head. Measure the head before printing. Not print tested.",
+                         "INFO", indent=2)
 
 
 classes = (SLICEWRIGHT_PT_plate,)

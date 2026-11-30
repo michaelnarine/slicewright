@@ -31,3 +31,24 @@ def wavy_block(base: float = 8.0, amplitude: float = 1.0, size: float = 40.0, ce
                        (at(0, 0, n), at(1, 0, n), at(1, 1, n), at(0, 1, n))):
         tris += [(a, b, c), (a, c, d)]
     return np.array(verts, np.float32), np.array(tris, np.int32)
+
+
+def hemisphere(radius: float = 25.0, centre=(128.0, 128.0), rings: int = 90, sides: int = 180):
+    """A closed hemisphere standing on the bed. Returns (vertices float32, triangles int32)."""
+    cx, cy = centre
+    verts = [(cx, cy, radius)]
+    for i in range(1, rings + 1):
+        a = 0.5 * np.pi * i / rings
+        r, z = radius * np.sin(a), radius * np.cos(a) if i < rings else 0.0
+        verts += [(cx + r * np.cos(2 * np.pi * k / sides), cy + r * np.sin(2 * np.pi * k / sides), z)
+                  for k in range(sides)]
+
+    def ring(i, k):
+        return 1 + (i - 1) * sides + k % sides
+    tris = [(0, ring(1, k), ring(1, k + 1)) for k in range(sides)]
+    for i in range(1, rings):
+        for k in range(sides):
+            tris += [(ring(i, k), ring(i + 1, k), ring(i + 1, k + 1)), (ring(i, k), ring(i + 1, k + 1), ring(i, k + 1))]
+    low = [ring(rings, k) for k in reversed(range(sides))]
+    tris += [(low[0], low[k], low[k + 1]) for k in range(1, sides - 1)]
+    return np.array(verts, np.float32), np.array(tris, np.int32)

@@ -66,7 +66,8 @@ class Field:
         return head + " " + " ".join(f"{v:.4f}" for v in self.values.ravel())
 
 
-def _top_heights(vertices: np.ndarray, triangles: np.ndarray, x0: float, y0: float, nx: int, ny: int) -> np.ndarray:
+def _top_heights(vertices: np.ndarray, triangles: np.ndarray, x0: float, y0: float, nx: int, ny: int,
+                 step: float = GRID_STEP) -> np.ndarray:
     """The highest upward-facing surface over each node; NaN where there is none."""
     top = np.full((ny, nx), -np.inf)
     corners = vertices[triangles].astype(np.float64)
@@ -75,11 +76,11 @@ def _top_heights(vertices: np.ndarray, triangles: np.ndarray, x0: float, y0: flo
     for t in np.flatnonzero(area > 1e-9):                 # counter-clockwise from above: faces up
         tri = corners[t]
         lo, hi = tri[:, :2].min(axis=0), tri[:, :2].max(axis=0)
-        i0, i1 = max(int(math.ceil((lo[0] - x0) / GRID_STEP - 1e-6)), 0), min(int((hi[0] - x0) / GRID_STEP + 1e-6), nx - 1)
-        j0, j1 = max(int(math.ceil((lo[1] - y0) / GRID_STEP - 1e-6)), 0), min(int((hi[1] - y0) / GRID_STEP + 1e-6), ny - 1)
+        i0, i1 = max(int(math.ceil((lo[0] - x0) / step - 1e-6)), 0), min(int((hi[0] - x0) / step + 1e-6), nx - 1)
+        j0, j1 = max(int(math.ceil((lo[1] - y0) / step - 1e-6)), 0), min(int((hi[1] - y0) / step + 1e-6), ny - 1)
         if i1 < i0 or j1 < j0:
             continue
-        gx, gy = np.meshgrid(x0 + GRID_STEP * np.arange(i0, i1 + 1), y0 + GRID_STEP * np.arange(j0, j1 + 1))
+        gx, gy = np.meshgrid(x0 + step * np.arange(i0, i1 + 1), y0 + step * np.arange(j0, j1 + 1))
         (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
         wb = ((gx - ax) * (cy - ay) - (cx - ax) * (gy - ay)) / area[t]
         wc = ((bx - ax) * (gy - ay) - (gx - ax) * (by - ay)) / area[t]

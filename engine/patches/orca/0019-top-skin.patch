@@ -1,0 +1,407 @@
+From: Michael Narine <michael@verita-ai.com>
+Date: Mon, 30 Nov 2026 13:00:00 -0500
+Subject: [PATCH] Non-planar top skin (experimental): curved paths after the last flat layer
+
+Purpose: a new option, z_skin_paths, holds paths planned by the application: a few curved layers on the gentle top of
+a part that is sliced flat from a mesh whose top was lowered under them. After the last flat layer the engine prints
+them as further layers (climb above everything, travel there, go straight down, extrude along the surface with the
+thickness the paths give), so preview, time estimate, layer count and .gcode.3mf include them, then climbs clear and
+tells the end G-code the real height. Speed is at most 30 mm/s and acceleration at most 1000 mm/s2. Print::validate
+refuses more than one object or filament, spiral vase, by-object printing, supports, rafts, curved layers, Z
+contouring, brick layers and paths above the printable height. The paths are left out of the G-code's config block.
+
+Not tested on a printer. G-code is unchanged while the option is empty.
+SPDX-License-Identifier: AGPL-3.0-only
+Upstream-Status: Not-upstreamable depends on the Slicewright add-on to plan the paths and lower the mesh
+Orca-Base: v2.4.2
+
+diff --git a/src/libslic3r/CMakeLists.txt b/src/libslic3r/CMakeLists.txt
+index 148e330b..b946b078 100644
+--- a/src/libslic3r/CMakeLists.txt
++++ b/src/libslic3r/CMakeLists.txt
+@@ -224,6 +224,8 @@ set(lisbslic3r_sources
+     GCode/CoolingBuffer.cpp
+     GCode/ZWarp.cpp
+     GCode/ZWarp.hpp
++    GCode/ZSkin.cpp
++    GCode/ZSkin.hpp
+     GCode/CoolingBuffer.hpp
+     GCode/TimelapsePosPicker.cpp
+     GCode/TimelapsePosPicker.hpp
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index 37afd817..59637ccb 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -7,6 +7,7 @@
+ #include "I18N.hpp"
+ #include "GCode.hpp"
+ #include "GCode/ZWarp.hpp"
++#include "GCode/ZSkin.hpp"
+ #include "Exception.hpp"
+ #include "ExtrusionEntity.hpp"
+ #include "EdgeGrid.hpp"
+@@ -2483,6 +2484,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
+             throw Slic3r::RuntimeError("Curved layers: " + error);
+         m_z_warp->set_limits(print.objects().front()->config().layer_height.value, print.config().printable_height.value);
+     }
++    m_z_skin.reset();
++    if (!print.config().z_skin_paths.value.empty()) {
++        std::string error;
++        m_z_skin = ZSkin::parse(print.config().z_skin_paths.value, error);      // Print::validate has checked it
++        if (!m_z_skin)
++            throw Slic3r::RuntimeError("Non-planar top skin: " + error);
++    }
+     m_last_width = 0.f;
+     m_is_role_based_fan_on.fill(false);
+     m_role_based_fan_marker_layer.fill(-1);
+@@ -2535,6 +2543,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
+             }
+         }
+     }
++    if (m_z_skin)
++        m_layer_count += (unsigned int)m_z_skin->layers.size();
+     print.throw_if_canceled();
+ 
+     m_enable_cooling_markers = true;
+@@ -3454,6 +3464,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
+                 file.write(m_wipe_tower->finalize(*this));
+         }
+     }
++    if (m_z_skin)
++        file.write(this->extrude_skin(print));
++
+     //BBS: the last retraction
+     // Write end commands to file.
+     if (m_z_warp) {
+@@ -4417,6 +4430,90 @@ inline std::string get_instance_name(const PrintObject *object, const PrintInsta
+     return get_instance_name(object, inst.id);
+ }
+ 
++// Non-planar top skin: how fast it is printed, how far above everything it travels, and the longest gap between two
++// lines that is crossed directly along the surface.
++static constexpr double SKIN_SPEED        = 30.;    // mm/s at most (the top surface speed when that is lower)
++static constexpr double SKIN_ACCELERATION = 1000.;  // mm/s2 at most
++static constexpr double SKIN_CLEARANCE    = 0.6;    // mm
++static constexpr double SKIN_HOP          = 1.0;    // mm
++
++std::string GCode::extrude_skin(const Print &print)
++{
++    const ZSkin       &skin     = *m_z_skin;
++    const unsigned int filament = m_writer.filament()->id();
++    const Vec2d        offset   = m_config.extruder_offset.get_at(m_writer.filament()->extruder_id());
++    const double       z_offset = m_config.z_offset.value;
++    const double       layer_height = print.objects().front()->config().layer_height.value;
++    const double       clearance = std::max<double>(m_max_layer_z, skin.max_z()) + SKIN_CLEARANCE + z_offset;
++    const double       top_speed = m_config.top_surface_speed.value;
++    const double       speed = top_speed > 0 ? std::min(top_speed, SKIN_SPEED) : SKIN_SPEED;
++    auto position = [&offset, z_offset](const ZSkin::Point &p) { return Vec3d(p.x - offset.x(), p.y - offset.y(), p.z + z_offset); };
++    char buf[64];
++    assert(is_decimal_separator_point());
++
++    std::string gcode = this->retract(false, true);
++    m_wipe.reset_path();
++    gcode += m_writer.travel_to_z(clearance, "climb to the top skin", true);
++    gcode += m_writer.unlift();
++    gcode += m_writer.set_fan((unsigned int)m_config.fan_max_speed.get_at(filament));
++    if (m_config.default_acceleration.value > 0) {
++        const double top = m_config.top_surface_acceleration.value > 0 ? m_config.top_surface_acceleration.value
++                                                                       : m_config.default_acceleration.value;
++        gcode += m_writer.set_print_acceleration((unsigned int)std::min(top, SKIN_ACCELERATION));
++    }
++
++    for (const ZSkin::Layer &layer : skin.layers) {
++        // The tags the G-code processor builds the preview's layers from.
++        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
++        sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", layer.z);
++        gcode += buf;
++        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), layer_height);
++        gcode += buf;
++        gcode += m_writer.update_progress(++ m_layer_index, m_layer_count);
++        m_last_layer_z = float(layer.z);
++        m_last_height  = float(layer_height);
++        m_last_processor_extrusion_role = erTopSolidInfill;
++        sprintf(buf, ";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(),
++                ExtrusionEntity::role_to_string(erTopSolidInfill).c_str());
++        gcode += buf;
++        m_last_width = float(skin.width);
++        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Width).c_str(), m_last_width);
++        gcode += buf;
++
++        bool first_path = true;
++        for (const std::vector<ZSkin::Point> &path : layer.paths) {
++            const Vec3d start = position(path.front());
++            if (!first_path && (start.head<2>() - m_writer.get_position().head<2>()).norm() <= SKIN_HOP) {
++                gcode += m_writer.travel_to_xyz(start, "next line", true);
++            } else {
++                // Up, across above everything, and straight down onto the surface.
++                gcode += m_writer.retract();
++                gcode += m_writer.travel_to_z(clearance, "lift", true);
++                gcode += m_writer.travel_to_xy(start.head<2>());
++                gcode += m_writer.travel_to_z(start.z(), "onto the surface", true);
++                gcode += m_writer.unretract();
++            }
++            first_path = false;
++            gcode += m_writer.set_speed(speed * 60.);
++            for (size_t i = 1; i < path.size(); ++ i) {
++                const double length = std::hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
++                if (std::abs(m_last_height - path[i].t) > 0.005) {
++                    m_last_height = float(path[i].t);
++                    sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), m_last_height);
++                    gcode += buf;
++                }
++                const double e = m_writer.filament()->e_per_mm3() * path[i].t * skin.spacing * length;
++                gcode += m_writer.extrude_to_xyz(position(path[i]), e);
++            }
++        }
++    }
++    gcode += m_writer.retract();
++    gcode += m_writer.travel_to_z(clearance, "clear the top skin", true);
++    // The end G-code lifts from the real top.
++    m_max_layer_z = std::max(m_max_layer_z, float(skin.max_z()));
++    return gcode;
++}
++
+ std::string GCode::generate_skirt(const Print &print,
+         const ExtrusionEntityCollection &skirt,
+         const Point& offset,
+@@ -5659,7 +5756,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
+         "printhost_user"sv,
+         "printhost_password"sv,
+         "printhost_port"sv,
+-        "z_warp_field"sv            // thousands of numbers; the bent moves are in the file itself
++        "z_warp_field"sv,           // thousands of numbers; the bent moves are in the file itself
++        "z_skin_paths"sv            // likewise
+     });
+     auto is_banned = [](const std::string &key) {
+         return banned_keys.find(key) != banned_keys.end();
+diff --git a/src/libslic3r/GCode.hpp b/src/libslic3r/GCode.hpp
+index a676bcdc..20882b59 100644
+--- a/src/libslic3r/GCode.hpp
++++ b/src/libslic3r/GCode.hpp
+@@ -40,6 +40,7 @@ namespace Slic3r {
+ // Forward declarations.
+ class GCode;
+ class ZWarp;
++struct ZSkin;
+ 
+ namespace CustomGCode{ struct Item; }
+ struct PrintInstance;
+@@ -520,6 +521,8 @@ private:
+     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first);
+     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
++    // Non-planar top skin: the curved paths of m_z_skin, after the last flat layer.
++    std::string     extrude_skin(const Print& print);
+ 
+     // BBS
+     LiftType to_lift_type(ZHopType z_hop_types);
+@@ -529,6 +532,8 @@ private:
+     // Cache for custom seam enforcers/blockers for each layer.
+     // Curved layers: bends the planar G-code of the layers (config z_warp_field); null when that is empty.
+     std::shared_ptr<ZWarp>              m_z_warp;
++    // Non-planar top skin (config z_skin_paths); null when that is empty.
++    std::shared_ptr<ZSkin>              m_z_skin;
+     SeamPlacer                          m_seam_placer;
+ 
+     ExtrusionQualityEstimator m_extrusion_quality_estimator;
+diff --git a/src/libslic3r/GCode/ZSkin.cpp b/src/libslic3r/GCode/ZSkin.cpp
+new file mode 100644
+index 00000000..b41eccdd
+--- /dev/null
++++ b/src/libslic3r/GCode/ZSkin.cpp
+@@ -0,0 +1,68 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++#include "ZSkin.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <locale>
++#include <sstream>
++
++namespace Slic3r {
++
++static constexpr size_t MAX_POINTS = 1000000;
++
++double ZSkin::max_z() const
++{
++    double highest = 0;
++    for (const Layer &layer : layers)
++        for (const std::vector<Point> &path : layer.paths)
++            for (const Point &point : path)
++                highest = std::max(highest, point.z);
++    return highest;
++}
++
++std::unique_ptr<ZSkin> ZSkin::parse(const std::string &text, std::string &error)
++{
++    std::istringstream in(text);
++    in.imbue(std::locale::classic());
++    auto skin = std::make_unique<ZSkin>();
++    if (!(in >> skin->width >> skin->spacing) || !(skin->spacing > 0) || !(skin->width >= skin->spacing)) {
++        error = "the line width and spacing are not usable";
++        return nullptr;
++    }
++    size_t      total = 0;
++    std::string tag;
++    while (in >> tag) {
++        if (tag == "L") {
++            Layer layer;
++            if (!(in >> layer.z) || !(layer.z > 0)) {
++                error = "a layer needs a height above the bed";
++                return nullptr;
++            }
++            skin->layers.push_back(std::move(layer));
++        } else if (tag == "P" && !skin->layers.empty()) {
++            size_t count = 0;
++            if (!(in >> count) || count < 2 || (total += count) > MAX_POINTS) {
++                error = "a path needs two points or more, and the skin at most a million";
++                return nullptr;
++            }
++            std::vector<Point> path(count);
++            for (Point &p : path)
++                if (!(in >> p.x >> p.y >> p.z >> p.t) || !std::isfinite(p.x + p.y) || !(p.z > 0) || !(p.t > 0) || p.t > 2) {
++                    error = "a point needs x, y, a height above the bed and a thickness";
++                    return nullptr;
++                }
++            skin->layers.back().paths.push_back(std::move(path));
++        } else {
++            error = "unknown entry in the skin paths";
++            return nullptr;
++        }
++    }
++    if (skin->layers.empty() ||
++        std::any_of(skin->layers.begin(), skin->layers.end(), [](const Layer &l) { return l.paths.empty(); })) {
++        error = "every skin layer needs a path";
++        return nullptr;
++    }
++    return skin;
++}
++
++} // namespace Slic3r
+diff --git a/src/libslic3r/GCode/ZSkin.hpp b/src/libslic3r/GCode/ZSkin.hpp
+new file mode 100644
+index 00000000..325f8179
+--- /dev/null
++++ b/src/libslic3r/GCode/ZSkin.hpp
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Non-planar top skin (Slicewright, experimental): the part is sliced flat from a mesh whose gentle top was lowered, and
++// after the last flat layer these paths, planned by the application, are printed on it as curved layers.
++#pragma once
++
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace Slic3r {
++
++struct ZSkin
++{
++    // The end of one printed segment, in bed coordinates: z is the top of the line, t its thickness there.
++    struct Point { double x, y, z, t; };
++    struct Layer
++    {
++        double                          z;      // nominal height, for the layer tags
++        std::vector<std::vector<Point>> paths;
++    };
++
++    double             width { 0 };             // line width
++    double             spacing { 0 };           // distance between lines: a segment holds t * spacing mm3 per mm
++    std::vector<Layer> layers;                  // in print order
++
++    double max_z() const;
++
++    // "width spacing", then per layer "L z" and per path "P n x y z t ..." (n points).
++    // Returns nullptr and sets ``error`` for anything else.
++    static std::unique_ptr<ZSkin> parse(const std::string &text, std::string &error);
++};
++
++} // namespace Slic3r
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index 2e90afc5..c2aa573e 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1009,6 +1009,7 @@ static std::vector<std::string> s_Preset_print_options{
+     "alternate_extra_wall",
+     "brick_layers",
+     "z_warp_field",
++    "z_skin_paths",
+     "slice_closing_radius",
+     "spiral_mode",
+     "spiral_mode_smooth",
+diff --git a/src/libslic3r/Print.cpp b/src/libslic3r/Print.cpp
+index 035e5daa..032f34ce 100644
+--- a/src/libslic3r/Print.cpp
++++ b/src/libslic3r/Print.cpp
+@@ -2,6 +2,7 @@
+ #include "Exception.hpp"
+ #include "Print.hpp"
+ #include "GCode/ZWarp.hpp"
++#include "GCode/ZSkin.hpp"
+ #include "BoundingBox.hpp"
+ #include "Brim.hpp"
+ #include "ClipperUtils.hpp"
+@@ -1376,6 +1377,33 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons*
+             return refuse(L("the part's flat base must be at least twice as tall as the relief on it."));
+     }
+ 
++    if (!m_config.z_skin_paths.value.empty()) {
++        // Non-planar top skin (experimental): curved paths on top of one flat-sliced part.
++        auto refuse = [](const std::string &why) { return StringObjectException{L("Non-planar top skin: ") + why, nullptr, "z_skin_paths"}; };
++        std::string error;
++        const std::unique_ptr<ZSkin> skin = ZSkin::parse(m_config.z_skin_paths.value, error);
++        if (!skin)
++            return refuse(error);
++        if (m_objects.size() != 1 || m_objects.front()->instances().size() != 1)
++            return refuse(L("the plate must hold exactly one object."));
++        if (extruders.size() > 1)
++            return refuse(L("only a single filament is supported."));
++        if (m_config.spiral_mode || m_config.print_sequence == PrintSequence::ByObject)
++            return refuse(L("spiral vase and by-object printing are not supported."));
++        if (!m_config.z_warp_field.value.empty())
++            return refuse(L("it cannot be combined with curved layers."));
++        const PrintObjectConfig &object = m_objects.front()->config();
++        if (object.enable_support || object.raft_layers > 0)
++            return refuse(L("supports and rafts are not supported."));
++        for (size_t i = 0; i < m_objects.front()->num_printing_regions(); ++i) {
++            const PrintRegionConfig &region = m_objects.front()->printing_region(i).config();
++            if (region.zaa_enabled || region.brick_layers)
++                return refuse(L("it cannot be combined with Z contouring or brick layers."));
++        }
++        if (skin->max_z() > m_config.printable_height.value)
++            return refuse(L("it reaches above the printable height."));
++    }
++
+     if (m_config.spiral_mode) {
+         size_t total_copies_count = 0;
+         for (const PrintObject* object : m_objects)
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index 45172a43..c943cfb8 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -5082,6 +5082,13 @@ void PrintConfigDef::init_fff_params()
+     def->mode = comDevelop;
+     def->set_default_value(new ConfigOptionString(""));
+ 
++    def = this->add("z_skin_paths", coString);
++    def->label = L("Non-planar top skin paths");
++    def->tooltip = L("Set by the application, not by hand: curved paths printed after the last flat layer, on a part whose "
++                     "top was lowered before slicing. Empty: flat layers only.");
++    def->mode = comDevelop;
++    def->set_default_value(new ConfigOptionString(""));
++
+     def = this->add("post_process", coStrings);
+     def->label = L("Post-processing Scripts");
+     def->tooltip = L("If you want to process the output G-code through custom scripts, "
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index ca45720b..aa337d59 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1482,6 +1482,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
+     (MachineEnvelopeConfig, GCodeConfig),
+ 
+     ((ConfigOptionString,             z_warp_field))
++    ((ConfigOptionString,             z_skin_paths))
+     //BBS
+     ((ConfigOptionInts,               additional_cooling_fan_speed))
+     ((ConfigOptionInts,               close_additional_fan_first_x_layers))

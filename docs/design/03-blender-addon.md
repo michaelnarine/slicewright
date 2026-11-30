@@ -249,6 +249,17 @@ A Prepare-mode operator that **moves Blender objects** with undo: build a transi
 ### 4.7 Curved layers (experimental relief, implemented)
 `Scene.slicewright.curved_layers` (Plate panel). `core/relief.py` measures how far the one object's top stands above its lowest point on a 1 mm grid, cuts the mesh until no edge is longer than 1.5 mm in XY, and presses it flat: a planar height `z'` ends at `z' + w(z') * f(x, y)`, `w` going from 0 at the first layer to 1 at the flat part's top. `slice_inputs.curved` puts the flattened mesh, `z_warp_field` and `enable_arc_fitting = 0` into the slice request (and into the staleness key); the engine bends the layers' G-code back (patch 0018), so preview, sliders, bake and export need nothing special. Refused with a reason: not exactly one object, not on the bed, a flat top, a slope over 10 degrees (steps count), a base less than twice the relief; the engine also refuses supports, several filaments, arc fitting, absolute E, spiral vase, by-object, Z contouring and brick layers. The slider's heights are the flat layers' (nominal); the "Z offset" view shows the bend. **Not print tested; the toolhead clearance has not been measured.**
 
+### 4.8 Non-planar top skin (experimental, implemented)
+`Scene.slicewright.top_skin` and `skin_layers` (default 3; Plate panel). Flat layers for the body, then curved layers on its gentle top (`core/skin.py`, engine patch 0019). Unlike curved layers (4.7) the body keeps its layer heights.
+
+- **Slope limit** (`skin.slope_limit`): `0.8 * atan(nozzle_height / 12 mm)`, 15.4 degrees for the P2S preset (`nozzle_height` 4.2). The 12 mm head half-width is an **assumption** (the widest in the research) and `nozzle_height`'s meaning is not confirmed: measure both before printing. A published community note puts a fan outlet only 2 mm above the tip on some Bambu heads, which would mean about 9.5 degrees.
+- **Region:** top surface on a 0.5 mm grid where the slope is within the limit, nothing within `0.8 * nozzle_height / tan(limit)` rises faster than the limit, and nothing within `extruder_clearance_radius` (a square window) stands more than `0.8 * nozzle_height` higher. Patches under 10 mm2 are dropped.
+- **Core:** the top vertices inside the region move down by `min(layers * h, distance to the region's edge * tan(limit))`, so the skin thins to nothing at its edge and the nozzle never works beside a taller flat layer.
+- **Skin:** layer `j` follows the surface `j * h` below it; 0.42 mm lines at +-45 degrees, lowest layer first. The lowest layer present at a point fills from the core's flat step to its place (0.5 to 1.5 layer heights).
+- **Request:** `slice_inputs.shaped` sends the lowered mesh and `z_skin_paths` (also part of the staleness key). Preview, sliders, bake and export need nothing special; the skin's layers are the last ones on the layer slider.
+- **Refused:** not exactly one object, not on the bed, no gentle and clear top; together with curved layers; in the engine also several filaments, supports, rafts, spiral vase, by-object, Z contouring, brick layers.
+- **Limits of the prototype:** no perimeter loop around the skin (the lines end at its edge); the nozzle's flat tip is not modelled; as many layers as the region's size allows. Tested in software only (`tests/real/test_real_skin.py` replays every skin move against everything printed before it). **Not print tested.**
+
 ## 5. Painting
 
 ### 5.1 Storage
