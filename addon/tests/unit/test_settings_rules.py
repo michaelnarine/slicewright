@@ -163,6 +163,12 @@ def test_row_state_memoises_within_one_draw():
     assert len(calls) == first
 
 
+@pytest.mark.parametrize("key", ["zaa_min_z", "zaa_minimize_perimeter_height", "zaa_dont_alternate_fill_direction"])
+def test_the_z_contouring_sub_settings_follow_the_switch(key):
+    assert state(key, zaa_enabled="0") == (True, False)
+    assert state(key, zaa_enabled="1") == (True, True)
+
+
 def test_condition_keys_cover_the_keys_the_predicates_read():
     keys = r.condition_keys()
     assert {"enable_support", "raft_layers", "wall_generator", "sparse_infill_density", "spiral_mode",

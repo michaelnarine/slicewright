@@ -19,7 +19,7 @@ VIEW_LABELS = {
     "width": "Line width", "flow": "Volumetric flow", "fan": "Fan speed", "temperature": "Temperature",
     "layer_time": "Layer time", "layer_time_log": "Layer time (log)", "filament": "Filament",
     "nozzle": "Nozzle", "color": "Colour print", "pressure_advance": "Pressure advance",
-    "acceleration": "Acceleration", "jerk": "Jerk"}
+    "acceleration": "Acceleration", "jerk": "Jerk", "z_offset": "Z offset from layer (mm)"}
 VIEW_ITEMS = [(v, VIEW_LABELS[v], "") for v in pd.VIEW_MODES]
 
 

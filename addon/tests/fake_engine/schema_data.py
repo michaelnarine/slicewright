@@ -113,6 +113,7 @@ def _add_rule_keys() -> None:
             assert key not in _SCHEMA, key
             _SCHEMA[key] = _e(type_, key.replace("_", " ").capitalize(), default, category=category,
                               preset=preset, mode=extra.get("mode", "simple"), min=extra.get("min"),
+                              scope=extra.get("scope", "global"),
                               max=extra.get("max"), enum=extra.get("enum"),
                               per_extruder=type_ in ("floats", "ints", "strings"))
     for key, values in EXTRA_ENUM_VALUES.items():

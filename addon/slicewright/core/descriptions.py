@@ -8,7 +8,7 @@ the engine's tooltip still contains it, so an engine that fixes its text is show
 tooltip, ``append`` adds a note after it. The corrected text is what the setting's property carries (the tooltip in
 the settings pages and the Object panel's picker) and what the settings filter searches.
 
-Both entries are measured, not guessed: ``research/non-planar/stage0/STAGE0.md`` of the Z contouring experiments (an
+The entries are measured, not guessed: ``research/non-planar/stage0/STAGE0.md`` of the Z contouring experiments (an
 engine slice of a dome and a ramp over each value).
 """
 from __future__ import annotations
@@ -32,6 +32,12 @@ CORRECTIONS: dict[str, Correction] = {
               "surface slope is GREATER than this angle (degrees); flatter surfaces are left alone. (Orca's own text "
               "says \"less than\"; the engine does the opposite.) Low values lower more walls: 10 to 20 degrees made a "
               "29 degree dome print worse in tests. 35 is the default; 0 turns it off.")),
+    "zaa_enabled": Correction(
+        marker="Z-layer contouring",
+        text=("Smooths top surfaces sloped about 2 to 20 degrees by varying Z within a layer; steeper surfaces gain "
+              "nothing. It also moves the slicing plane, so walls on slopes grow by about 0.2 mm (more near the top "
+              "of a shallow dome). The Preview's \"Z offset\" view shows where it acts."),
+        how=APPEND),
     "zaa_min_z": Correction(
         marker="Minimum Z-layer height",
         text=("This is a fixed height in mm: it does not scale with the layer height. 0.05 is near-optimal at 0.2 mm "

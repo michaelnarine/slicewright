@@ -37,7 +37,7 @@ VIEW_RANGE_FIELDS = {          # view -> moves key (flow and layer time are comp
     "speed": "feedrate", "actual_speed": "actual_feedrate", "height": "height", "width": "width",
     "fan": "fan", "temperature": "temperature", "pressure_advance": "pressure_advance",
     "acceleration": "acceleration", "jerk": "jerk"}
-VIEW_COMPUTED = ("flow", "layer_time", "layer_time_log")
+VIEW_COMPUTED = ("flow", "layer_time", "layer_time_log", "z_offset")
 VIEW_SLOT_FIELDS = {"filament": "filament", "nozzle": "nozzle", "color": "color_id"}
 VIEW_MODES = (VIEW_FEATURE, *VIEW_RANGE_FIELDS, *VIEW_COMPUTED, *VIEW_SLOT_FIELDS)
 
@@ -187,6 +187,12 @@ def view_scalar(moves: Mapping[str, np.ndarray], layers: Mapping[str, np.ndarray
         return moves[VIEW_SLOT_FIELDS[view]].astype(np.float32)
     if view == "flow":
         return (moves["mm3_per_mm"] * moves["feedrate"]).astype(np.float32)
+    if view == "z_offset":
+        # How far each move sits above or below its layer's Z (Z contouring; 0 on flat layers). Rounded to 1 µm so
+        # float noise on a planar slice does not become colour. The layer Z is nominal in the Bambu G-code dialect;
+        # the Klipper dialect reports a contoured layer's highest Z, shifting this view by up to the minimum Z height.
+        offset = moves["position"][:, 2] - layers["z"][moves["layer_id"]]
+        return np.round(offset, 3).astype(np.float32)
     if view in ("layer_time", "layer_time_log"):
         per_layer = layer_times(moves, layers)
         if view == "layer_time_log":

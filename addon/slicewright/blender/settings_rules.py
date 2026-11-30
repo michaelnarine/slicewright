@@ -180,6 +180,9 @@ RULES: tuple[Rule, ...] = (
     _r("ironing", "ironing_speed", visible=lambda c: _has_ironing(c) or _support_ironing(c)),
     _r("ironing", "fuzzy_skin_mode fuzzy_skin_noise_type fuzzy_skin_point_distance fuzzy_skin_thickness "
                   "fuzzy_skin_first_layer", visible=lambda c: c.s("fuzzy_skin") not in ("", "none")),
+    # Z contouring: the three settings do nothing while it is off
+    _r("zaa", "zaa_min_z zaa_minimize_perimeter_height zaa_dont_alternate_fill_direction",
+       enabled=lambda c: c.b("zaa_enabled")),
     # prime tower and flushing
     _r("prime_tower", "prime_tower_width prime_tower_brim_width prime_tower_skip_points "
                       "wipe_tower_wall_type prime_volume", visible=lambda c: c.b("enable_prime_tower")),

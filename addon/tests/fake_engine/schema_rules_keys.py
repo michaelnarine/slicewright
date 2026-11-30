@@ -9,9 +9,15 @@ schema" against both backends.
 """
 from __future__ import annotations
 
-# (key, type, default, extra) where extra may hold enum=[...], min, max, mode.
+# (key, type, default, extra) where extra may hold enum=[...], min, max, mode, scope.
 # On/off flags per extruder are "ints" holding 0 or 1 (the fake composes only a few vector types).
 _GROUPS = {
+    ("process", "Quality"): [
+        ("zaa_enabled", "bool", "0", {"mode": "expert", "scope": "region"}),
+        ("zaa_min_z", "float", "0.05", {"min": 0, "mode": "expert", "scope": "region"}),
+        ("zaa_minimize_perimeter_height", "float", "35", {"min": 0, "max": 90, "mode": "expert", "scope": "region"}),
+        ("zaa_dont_alternate_fill_direction", "bool", "0", {"mode": "expert", "scope": "region"}),
+    ],
     ("process", "Strength"): [
         ("infill_combination", "bool", "0", {}),
         ("fill_multiline", "int", "1", {"min": 1, "max": 5}),

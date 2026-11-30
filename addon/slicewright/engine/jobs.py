@@ -24,6 +24,7 @@ from ..core import hashing
 from ..core import thumbnails as thumbs
 from ..core import issues as issues_core
 from ..core import messages
+from ..core import zcontour
 from . import adapter
 
 log = logging.getLogger("slicewright.jobs")
@@ -261,6 +262,13 @@ class JobRunner:
             return self._fail(adapter.ErrorReport("ConfigError", "ERROR", text, "highlight_key", opt_key=key),
                               issues)
         config = report["config"]
+        found = zcontour.check(config, request.objects)
+        refused = [i for i in found if i["level"] == "error"]
+        if refused:                               # the engine would fail with only "Bad min Z value"
+            first = refused[0]
+            return self._fail(adapter.ErrorReport("ConfigError", "ERROR", first["message"], "highlight_key",
+                                                  opt_key=first["opt_key"], object_name=first["object_name"]), found)
+        self._issues += found
         for obj in request.objects:
             if not obj.key:
                 obj.compute_key()

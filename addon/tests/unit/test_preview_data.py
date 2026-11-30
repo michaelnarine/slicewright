@@ -135,6 +135,19 @@ def test_view_scalars_for_each_mode():
         pd.view_scalar(m, layers, "nope")
 
 
+def test_the_z_offset_view_is_the_height_above_the_layer_to_a_micron():
+    m = make_moves(20)
+    layers = build_layers(m)
+    m["position"][:, 2] = layers["z"][m["layer_id"]]
+    assert not pd.view_scalar(m, layers, "z_offset").any()                     # flat layers: no float noise
+    m["position"][3, 2] += 0.05
+    m["position"][4, 2] -= 0.127
+    s = pd.view_scalar(m, layers, "z_offset")
+    assert s.dtype == np.float32
+    assert (round(float(s[3]), 3), round(float(s[4]), 3)) == (0.05, -0.127)
+    assert pd.shader_mode_for("z_offset") == pd.RANGE_MODE
+
+
 def test_value_range_is_the_trimmed_percentile_and_never_degenerate():
     v = np.arange(1001, dtype=np.float32)
     lo, hi = pd.value_range(v)

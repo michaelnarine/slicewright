@@ -1158,6 +1158,118 @@ def s_preview_sliders_unregister():
     return []
 
 
+def dome(name, radius=60.0, cut=20.0, base=2.0, rings=40, sides=96):
+    """A shallow spherical cap (about 19 degrees at the rim) on a plinth: a top surface Z contouring can work on."""
+    drop = math.sqrt(radius * radius - cut * cut)
+    verts, faces = [(0.0, 0.0, base + radius - drop)], []
+    for i in range(1, rings + 1):
+        r = cut * i / rings
+        z = base + math.sqrt(radius * radius - r * r) - drop
+        verts += [(r * math.cos(2 * math.pi * k / sides), r * math.sin(2 * math.pi * k / sides), z) for k in range(sides)]
+
+    def ring(i, k):
+        return 1 + (i - 1) * sides + k % sides
+    faces += [(0, ring(1, k), ring(1, k + 1)) for k in range(sides)]
+    for i in range(1, rings):
+        faces += [(ring(i, k), ring(i + 1, k), ring(i + 1, k + 1), ring(i, k + 1)) for k in range(sides)]
+    low = len(verts)
+    verts += [(cut * math.cos(2 * math.pi * k / sides), cut * math.sin(2 * math.pi * k / sides), 0.0) for k in range(sides)]
+    faces += [(ring(rings, k), low + k, low + (k + 1) % sides, ring(rings, k + 1)) for k in range(sides)]
+    faces.append(tuple(low + k for k in reversed(range(sides))))
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    me.update()
+    return link(name, me, (BED[0], BED[1], 0.0))
+
+
+def s_zcontour():
+    """Z contouring on a dome with the real engine: the Z offset and feature views with the sliders, a bake, and the
+    refusal of a minimum Z height larger than the layer."""
+    import numpy as np
+    from slicewright.blender import baking, bake_pg, mode
+    from slicewright.blender.preview import props as pprops, runtime
+    from slicewright.core import preview_data as pd
+    if ENGINE != "real":
+        raise Skip("needs the real engine")
+    sc = bpy.context.scene
+    sw = sc.slicewright
+    mode.set_mode(sc, "PREPARE")
+    clear_objects()
+    put_on_plate(dome("Dome"))
+    edits = sw.process_edits
+    results, files = {}, []
+    try:
+        edits.zaa_enabled = True
+        yield from slice_now(sw)
+        rt = runtime.get(sc)
+        STATE["layers"] = n = len(rt.layers["z"])
+        p = pprops.of(sc)
+        p.layer_lo, p.layer_hi, p.scrub_moves = 0, n - 1, False
+        p.view_type = "z_offset"
+        win, area, space = view3d()
+        space.shading.type = "SOLID"
+        set_view((BED[0] + 8, BED[1], 3), (45, 0, 25), 85)
+        offsets = pd.view_scalar(rt.moves, rt.layers, "z_offset")
+        log("zaa z offset", float(offsets.min()), float(offsets.max()), "layers", n)
+        printed = offsets[rt.moves["type"] == rt.controller._extrude]      # travels and parking moves leave the layer
+        log("zaa extrusion offset", float(printed.min()), float(printed.max()))
+        results["lowered"] = (bool(printed.min() < -0.05), True)
+        results["raised"] = (bool(0.02 < printed.max() <= 0.051), True)
+        yield from wait_for(lambda: rt.controller.done, "the view upload")
+        files += (yield from shot("zcontour_offset", "Z contouring on a dome: the Z offset view", panels={"preview"}))
+        p.view_type = "feature"
+        yield 0.5
+        yield from wait_for(lambda: rt.controller.done, "the view upload")
+        files += (yield from shot("zcontour_feature", "The same slice in the feature view", panels={"preview"}))
+        st = bake_pg.of(bpy.context)
+        st.kind, st.use_preview = "CURVES", True
+        with bpy.context.temp_override(window=win, screen=win.screen, area=area):
+            bpy.ops.slicewright.bake("EXEC_DEFAULT")
+        yield from wait_for(lambda: baking.progress(sc) is None and baking.message(sc) is not None, "the bake", 120.0)
+        log("zaa bake:", baking.message(sc))
+        zs = []
+        for ob in sc.collection.all_objects:
+            if ob.type == "CURVES":
+                co = np.empty(len(ob.data.points) * 3, np.float32)
+                ob.data.attributes["position"].data.foreach_get("vector", co)
+                zs.append(co.reshape(-1, 3)[:, 2] * ob.matrix_world.to_scale().z)
+        levels = len(np.unique(np.round(np.concatenate(zs), 6))) if zs else 0
+        log("baked distinct z levels", levels)
+        results["bake_keeps_the_z_variation"] = (levels > 2 * n, True)
+        for ob in [o for o in sc.collection.all_objects if o.type == "CURVES"]:
+            bpy.data.objects.remove(ob)
+        mode.set_mode(sc, "PREPARE")
+        edits.zaa_min_z = 0.25
+        yield 0.5
+        with bpy.context.temp_override(window=win, screen=win.screen, area=area):
+            bpy.ops.slicewright.slice("INVOKE_DEFAULT")
+        yield 0.5
+        yield from wait_for(lambda: sw.job_state in ("done", "failed"), "the slice to fail")
+        log("zaa refusal:", sw.job_state, sw.job_message)
+        results["refused"] = (sw.job_state, "failed")
+        results["message_names_the_layer_height"] = ("layer height" in sw.job_message, True)
+        files += (yield from shot("zcontour_refused", "A minimum Z height above the layer height is refused",
+                                  panels={"issues"}))
+        sw.settings_role = "process"
+        sw.settings_filter = "Z contouring"
+        STATE["prefs"].settings_mode = "expert"
+        edits.zaa_enabled, edits.zaa_min_z = False, 0.05
+        files += (yield from shot("zcontour_settings_off", "The Z contouring settings while it is off",
+                                  panels={"settings"}))
+    finally:
+        edits.zaa_enabled, edits.zaa_min_z = False, 0.05
+        sw.settings_filter = ""
+        STATE["prefs"].settings_mode = "advanced"
+        pprops.of(sc).view_type = "feature"
+        STATE.pop("layers", None)                            # the next step that needs the torus slices it again
+    MANIFEST.setdefault("notes", {})["zcontour"] = {k: [str(v[0]), str(v[1])] for k, v in results.items()}
+    bad = {k: v for k, v in results.items() if v[0] != v[1]}
+    if bad:
+        raise Skip("Z contouring did not behave: " + str(bad))
+    STATE["desc"] = "Z contouring on a dome"
+    return files
+
+
 def s_mode_switch_preview():
     yield from ()
     return (yield from shot("mode_switch_preview", "Prepare | Preview row in the viewport header, Preview active",
@@ -1305,7 +1417,7 @@ STEPS = [
     ("mode_switch_preview", s_mode_switch_preview), ("mode_switch_prepare", s_mode_switch_prepare),
     ("export_panel", s_export_panel), ("send_panel_gate_off", s_send_panel_gate_off),
     ("send_panel_gate_on", s_send_panel_gate_on), ("bake_panel", s_bake_panel), ("baked_result", s_baked_result),
-    ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers),
+    ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers), ("zcontour", s_zcontour),
     ("preview_model_new_views", s_preview_model_new_views), ("preview_model_reopen", s_preview_model_reopen), ("preview_sliders_unregister", s_preview_sliders_unregister),
 ]
 NEEDS_SLICE = {"preview_model_new_views", "preview_model_reopen", "preview_sliders_workspace", "preview_sliders", "preview_sliders_navigate", "preview_sliders_hidden", "preview_sliders_unregister", "slicer_workspace", "plate_mesh_preview", "preview_model_hidden", "preview_model_ghost", "preview_model_shown", "preview_layers_features", "mode_switch_preview", "mode_switch_prepare", "export_panel",

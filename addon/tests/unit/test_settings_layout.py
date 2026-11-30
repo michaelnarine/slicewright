@@ -110,3 +110,15 @@ def test_develop_options_need_the_develop_switch():
     strength = sl.find_page(sl.build_pages("process", LAYOUT, schema), "Strength")
     shown = lambda dev: [k for _, ks in sl.visible_groups(strength, schema, "expert", "", dev) for k in ks]
     assert "wall_loops" not in shown(False) and "wall_loops" in shown(True)
+
+
+def test_a_search_that_names_a_group_shows_the_whole_group():
+    schema = {k: {"label": label, "mode": "simple", "tooltip": ""} for k, label in
+              (("zaa_enabled", "Z contouring enabled"), ("zaa_min_z", "Minimum Z height"), ("other", "Other"))}
+    page = sl.Page("Quality", "", [sl.Group("Z contouring", ["zaa_enabled", "zaa_min_z"]), sl.Group("More", ["other"])])
+    found = lambda text: [k for _, keys in sl.visible_groups(page, schema, "simple", text) for k in keys]
+    assert found("Z contouring") == ["zaa_enabled", "zaa_min_z"]
+    assert found("contour") == ["zaa_enabled", "zaa_min_z"]
+    assert found("minimum") == ["zaa_min_z"]
+    assert not sl.names_group("Z contouring", "z") and not sl.names_group("Seam", "seam")
+

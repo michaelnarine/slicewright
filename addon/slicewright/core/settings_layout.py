@@ -81,15 +81,25 @@ def matches(key: str, entry: dict, text: str) -> bool:
     return all(word in haystack for word in text.lower().split())
 
 
+MIN_GROUP_SEARCH = 5          # shorter searches ("z", "seam") match settings only, not whole groups
+
+
+def names_group(title: str, text: str) -> bool:
+    """Whether the search ``text`` asks for the group ``title``: every word of it occurs in the title."""
+    text = text.strip().lower()
+    return len(text) >= MIN_GROUP_SEARCH and all(word in title.lower() for word in text.split())
+
+
 def visible_groups(page: Page, schema: dict[str, dict], level: str, text: str = "",
                    show_develop: bool = False) -> list[tuple[Group, list[str]]]:
     """The groups of ``page`` with the keys that pass mode and filter; empty groups are dropped, except a
-    custom-drawer group when nothing is being filtered."""
+    custom-drawer group when nothing is being filtered. A search that names a group shows all of it."""
     out = []
     for group in page.groups:
+        every = not text.strip() or names_group(group.title, text)
         keys = [k for k in group.keys
                 if mode_allows(schema[k].get("mode", "simple"), level, show_develop)
-                and (not text.strip() or matches(k, schema[k], text))]
+                and (every or matches(k, schema[k], text))]
         if keys or (group.custom and not text.strip()):
             out.append((group, keys))
     return out

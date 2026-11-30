@@ -346,10 +346,12 @@ class ObjectSettingsTests(unittest.TestCase):
         if "zaa_min_z" not in self.schema:
             self.skipTest("this engine has no Z contouring settings")
         props = bpy.types.PropertyGroup.bl_rna_get_subclass_py(self.os_.config_pg.CLASS_NAME).bl_rna.properties
-        self.assertIn("GREATER than", props["zaa_minimize_perimeter_height"].description)
-        self.assertNotIn("slope less than", props["zaa_minimize_perimeter_height"].description)
-        self.assertIn("Bad min Z value", props["zaa_min_z"].description)
-        self.assertIn("does not scale", props["zaa_min_z"].description)
+        engine_text = "Z-layer" in self.schema["zaa_min_z"].get("tooltip", "")      # the fake carries no Orca text
+        if engine_text:
+            self.assertIn("GREATER than", props["zaa_minimize_perimeter_height"].description)
+            self.assertNotIn("slope less than", props["zaa_minimize_perimeter_height"].description)
+            self.assertIn("Bad min Z value", props["zaa_min_z"].description)
+            self.assertIn("does not scale", props["zaa_min_z"].description)
         self.select(self.a)
         zaa = {"zaa_enabled", "zaa_min_z", "zaa_minimize_perimeter_height", "zaa_dont_alternate_fill_direction"}
         self.assertFalse(zaa & set(self.os_.offer(self.a, "advanced", False)))
@@ -358,7 +360,8 @@ class ObjectSettingsTests(unittest.TestCase):
         self.Prefs.settings_mode = "expert"
         ops._choices(None, bpy.context)
         shown = {i[0]: i[2] for i in ops._items}
-        self.assertIn("GREATER than", shown["zaa_minimize_perimeter_height"])           # the picker's tooltip too
+        if engine_text:
+            self.assertIn("GREATER than", shown["zaa_minimize_perimeter_height"])       # the picker's tooltip too
 
     def test_an_object_off_the_plate_is_labelled_as_not_sliced(self):
         from slicewright.blender.ui import object_panel
