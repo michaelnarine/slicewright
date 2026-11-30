@@ -185,6 +185,25 @@ class ModelVisibilityTests(ModeBase):
         bpy.ops.slicewright.mode_prepare()
         self.assertTrue(all(filters_on()))                                        # the runtime copy still knows
 
+    def test_a_view_copied_while_hiding_comes_back_but_the_users_own_choice_stays(self):
+        """Maximise, split and a duplicated workspace copy our switched-off filter into a view we never recorded (a
+        background Blender cannot make one, so another screen's view stands in; ui_shots does it with real ones)."""
+        mine = bpy.context.window_manager.windows[0].screen.name
+        others = [sp for s, _a, _i, sp in self.mv._spaces() if s != mine]
+        self.assertGreaterEqual(len(others), 2)
+        users, copy = others[0], others[1]
+        for sp in others:
+            sp.show_object_viewport_mesh = True
+        users.show_object_viewport_mesh = False                                   # the user's choice, made before
+        self.slice()
+        self.assertFalse(any(filters_on()))
+        copy.show_object_viewport_mesh = False                                    # as a copy of a hidden view starts
+        bpy.ops.slicewright.mode_prepare()
+        self.assertTrue(all(filters_on()))
+        self.assertTrue(copy.show_object_viewport_mesh)
+        self.assertFalse(users.show_object_viewport_mesh)
+        users.show_object_viewport_mesh = True
+
     def test_a_second_view_opened_in_preview_is_hidden_on_the_next_sync(self):
         self.slice()
         view_spaces()[0].show_object_viewport_mesh = True

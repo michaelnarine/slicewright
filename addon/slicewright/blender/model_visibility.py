@@ -12,9 +12,11 @@ each scene's preview settings, which survives a crash) and put back
 * when the add-on is unregistered (``release``),
 * after a file load (``load_post``), for a file that holds a stale record (a crash recovery, an autosave).
 
-Only filters we switched off are switched back on: a filter the user turned off stays off. A 3D view opened while
-the Preview is shown starts with the filters of the view it was split from; the preview draw handler notices a view in
-the wrong state and asks for a ``sync`` on a timer (writing UI state from inside a draw callback is not safe).
+Only filters we switched off are switched back on: a filter the user turned off stays off. A 3D view made while the
+Preview is shown (maximise, split, a duplicated workspace) starts with the filters of the view it came from, so the
+record also keeps what the user had off, and any other copy of our switched-off filter is put back with ours
+(``core/preview_model.plan``). The preview draw handler notices a view in the wrong state and asks for a ``sync`` on a
+timer (writing UI state from inside a draw callback is not safe).
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from .preview import runtime
 log = logs.get_logger("model_visibility")
 
 _record: set[str] = set()                    # keys we switched off (survives undo; the scene string does not)
+_user_off: set[str] = set()                  # keys the user had off before we switched that type
 _applied: dict[str, tuple] = {}              # scene name -> (hide, props) last applied, for the cheap draw check
 _dirty = False                               # plate types may have changed: re-plan at the next chance
 _scheduled = False
@@ -79,8 +82,15 @@ def _stored_record() -> set[str]:
     return keys
 
 
-def _store_record(keys: set[str]) -> None:
-    text = pm.encode_record(keys) if keys else ""
+def _stored_user_off() -> set[str]:
+    keys: set[str] = set()
+    for _scene, sw in _scene_groups():
+        keys |= pm.decode_user_off(getattr(sw.preview, "model_record", ""))
+    return keys
+
+
+def _store_record(keys: set[str], user_off: set[str] = frozenset()) -> None:
+    text = pm.encode_record(keys, user_off) if keys else ""
     for _scene, sw in _scene_groups():
         if sw.preview.model_record != text:
             sw.preview.model_record = text
@@ -120,15 +130,18 @@ def sync() -> None:
     _applied.clear()
     _applied.update(applied)
     record = _record | _stored_record()
+    user_off = _user_off | _stored_user_off()
     state = _state()
-    off, on, keep = pm.plan(state, eligible, wanted, bool(eligible), record)
+    off, on, keep, users = pm.plan(state, eligible, wanted, bool(eligible), record, user_off)
     for key in off:
         _set(key, False)
     for key in on:
         _set(key, True)
     _record.clear()
     _record.update(keep)
-    _store_record(keep)
+    _user_off.clear()
+    _user_off.update(users)
+    _store_record(keep, users)
     if off or on:
         runtime.tag_redraw()
 
@@ -137,11 +150,13 @@ def restore_all() -> None:
     """Put back every filter we switched off, in every view. Idempotent."""
     global _dirty
     record = _record | _stored_record()
+    user_off = _user_off | _stored_user_off()
     state = _state()
-    _off, on, _keep = pm.plan(state, (), (), False, record)
+    _off, on, _keep, _users = pm.plan(state, (), (), False, record, user_off)
     for key in on:
         _set(key, True)
     _record.clear()
+    _user_off.clear()
     _applied.clear()
     _store_record(set())
     _dirty = True                                      # a later sync() must re-plan
@@ -185,6 +200,7 @@ def on_depsgraph_update(scene, depsgraph) -> None:
 def _on_load_pre() -> None:
     from .preview import ghost
     _record.clear()
+    _user_off.clear()
     _applied.clear()
     ghost.release()
 
