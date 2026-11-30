@@ -1024,3 +1024,13 @@ class FakeMqttBroker:
                 conn.close()
             except OSError:
                 pass
+
+
+def bambu_announcement(serial: str, *, name: str = "Printer", model: str = "N7", connect: str = "lan",
+                       location: str = "192.168.1.50", nts: str = "ssdp:alive") -> bytes:
+    """A Bambu printer's broadcast announcement, shaped like the community captures (core/network/discovery.py)."""
+    lines = ["NOTIFY * HTTP/1.1", "HOST: 239.255.255.250:1990", "Server: UPnP/1.0", f"Location: {location}",
+             "NT: urn:bambulab-com:device:3dprinter:1", f"NTS: {nts}", f"USN: {serial}", "Cache-Control: max-age=1800",
+             f"DevModel.bambu.com: {model}", f"DevName.bambu.com: {name}", "DevSignal.bambu.com: -44",
+             f"DevConnect.bambu.com: {connect}", "DevBind.bambu.com: free", "", ""]
+    return "\r\n".join(lines).encode()

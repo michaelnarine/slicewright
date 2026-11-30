@@ -18,7 +18,7 @@ platforms = ["macos-arm64"]
 
 [permissions]
 files = "Import presets from OrcaSlicer and BambuStudio when asked"
-network = "Send G-code to OctoPrint, Klipper or Bambu printers on LAN"
+network = "Find printers on your network and send print jobs to them"
 
 [build]
 paths_exclude_pattern = ["__pycache__/", "*.pyc", "/tests/", "/tools/", "/.git*"]

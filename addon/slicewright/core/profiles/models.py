@@ -68,6 +68,33 @@ def model_of(index: ProfileIndex, printer: Entry) -> Entry | None:
     return None
 
 
+def model_by_id(index: ProfileIndex, vendor: str, model_id: str) -> Entry | None:
+    """The vendor's model with this ``model_id`` (the code a Bambu printer announces, e.g. ``N7``)."""
+    if not model_id:
+        return None
+    for e in index.of_kind("model"):
+        if e.vendor == vendor and e.info.get("model_id", "") == model_id:
+            return e
+    return None
+
+
+def printer_for_announced(index: ProfileIndex, vendor: str, model_id: str, current: str = "") -> Entry | None:
+    """The printer preset to pair with a found printer: ``current`` (a preset id) if it is of that model, so the user's
+    nozzle choice holds, else the model's 0.4 mm preset, else its first nozzle's. ``None`` for an unknown model."""
+    model = model_by_id(index, vendor, model_id)
+    if model is None:
+        return None
+    chosen = index.get("machine", current) if current else None
+    if chosen is not None and chosen.vendor == model.vendor and chosen.printer_model == model.name:
+        return chosen
+    options = nozzle_options(model)
+    for nozzle in (["0.4"] if "0.4" in options else []) + options:
+        found = printer_for(index, model, nozzle)
+        if found is not None:
+            return found
+    return None
+
+
 def default_process(index: ProfileIndex, printer: Entry) -> Entry | None:
     """The printer's ``default_print_profile``, if it exists and can be selected."""
     name = printer.info.get("default_print_profile", "")

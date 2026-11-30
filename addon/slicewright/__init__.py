@@ -33,8 +33,9 @@ STAGES = (
     "blender.baking",         # bake the slice into Curves or a mesh: plan, tick-runner job, tags (03 section 7.11)
     "blender.online",         # Blender's "Allow Online Access" as the one network gate (03 section 8.6)
     "blender.secrets_rt",     # the secret store of this session and what the UI says about it (03 section 8.5)
-    "blender.printers",       # printer records in the preferences: add, remove, the secret dialog (03 section 8.5)
+    "blender.printers",       # the printer library: add, remove, the secret dialog, the saved file (03 section 8.5)
     "blender.connections",    # the "Test connection" operator and the client endpoint: OctoPrint, Moonraker, Bambu LAN (03 section 8)
+    "blender.discovery",      # "Find printers on this network": listening for Bambu announcements (03 section 8.8)
     "blender.sending",        # the Send panel's choices (window manager) and the send runtime, incl. a Bambu print start (03 section 8)
     "blender.staleness",      # stale-preview detection (03 section 6.3); its events come from handlers and callbacks
     "blender.workspace",      # the Slicer workspace tab: add / remove operators, menu entries, the wide settings panel (03 section 1.5)

@@ -1042,7 +1042,7 @@ class SendTests(unittest.TestCase):
         from slicewright.blender.ui import send_panel
         log = []
         send_panel.draw_send(Layout(log), bpy.context)
-        self.assertIn("Add one in the add-on's preferences.", " ".join(labels(log)))
+        self.assertIn("Add one in the My printers panel below.", " ".join(labels(log)))
         with fake_net.FakeOctoPrint(KEY) as srv:
             name, _ = self.add_printer("octoprint", srv, secret=KEY)
             self.choose(name)

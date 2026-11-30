@@ -16,7 +16,7 @@ from . import choice
 from ..labels import draw_wrapped
 
 STALE_HINT = "Preview out of date: sends the older slice"
-NO_PRINTER_HINT = "No printer yet. Add one in the add-on's preferences."
+NO_PRINTER_HINT = "No printer yet. Add one in the My printers panel below."
 
 
 def draw_send(layout, context) -> None:

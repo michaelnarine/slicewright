@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Physical printers in the preferences: add, remove, and the secret dialog (03 section 8.5).
 
-The records live in ``prefs.printers`` (``printers_pg.py``) and never hold a secret. The secret is typed into the dialog of
+The records live in the library file and, for editing, in ``prefs.printers`` (``printer_store.py`` keeps the two the
+same; ``printers_pg.py`` holds the properties). They never hold a secret. The secret is typed into the dialog of
 ``slicewright.printer_secret``: a ``PASSWORD`` string property of the *operator* (``SKIP_SAVE``, so Blender does not
 remember it as the last-used value, and the operator has no ``REGISTER`` flag, so it is not logged in the Info editor or
 offered for redo). ``execute`` hands it to the secret store and blanks the property before returning; it is never copied
@@ -18,7 +19,7 @@ from ..core import logs, printers as core
 from ..core.network import tls
 from ..core.network.errors import TlsPinMismatch, TlsUnknownCertificate
 from ..core.network.secrets import SecretStoreError
-from . import printers_pg, registry, secrets_rt
+from . import printer_store, printers_pg, registry, secrets_rt
 
 REQUIRES_ENGINE = False
 log = logs.get_logger("printers")
@@ -54,7 +55,22 @@ def _live_prefs(operator):
     if not hasattr(prefs, "printers") or isinstance(prefs.printers, tuple):
         operator.report({"ERROR"}, "Enable the Slicewright add-on in Preferences to manage printers")
         return None
+    printer_store.sync(prefs)                     # before any property group is looked up: syncing replaces them
     return prefs
+
+
+def add_record(prefs, record: core.PrinterRecord):
+    """Add ``record`` to the preferences and the library; returns its property group, opened for editing."""
+    pg = prefs.printers.add()
+    printers_pg.fill(pg, record)
+    pg.expanded = True
+    printer_store.changed(pg)
+    return pg
+
+
+def _report_store(operator) -> None:
+    if printer_store.error():
+        operator.report({"WARNING"}, printer_store.error())
 
 
 # -- certificate pins (03 section 8.4 "TLS trust") ----------------------------------------------------------------
@@ -243,8 +259,8 @@ class SLICEWRIGHT_OT_printer_add(bpy.types.Operator):
         prefs = _live_prefs(self)
         if prefs is None:
             return {"CANCELLED"}
-        record = core.new_record(records(prefs), kind=self.kind)
-        printers_pg.fill(prefs.printers.add(), record)
+        add_record(prefs, core.new_record(records(prefs), kind=self.kind))
+        _report_store(self)
         return {"FINISHED"}
 
 
@@ -274,9 +290,11 @@ class SLICEWRIGHT_OT_printer_remove(bpy.types.Operator):
                 return {"CANCELLED"}
         for index, item in enumerate(prefs.printers):
             if item.id == self.printer_id:
+                printer_store.removed(item.id)
                 prefs.printers.remove(index)
                 clear_tls_problem(self.printer_id)
                 break
+        _report_store(self)
         return {"FINISHED"}
 
 
@@ -355,8 +373,10 @@ classes = (SLICEWRIGHT_OT_printer_add, SLICEWRIGHT_OT_printer_remove, SLICEWRIGH
 
 def register() -> None:
     registry.register_classes(classes)
+    printer_store.register()
 
 
 def unregister() -> None:
+    printer_store.unregister()
     _problems.clear()
     registry.unregister_classes(classes)

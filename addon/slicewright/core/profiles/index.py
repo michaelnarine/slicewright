@@ -20,7 +20,7 @@ from .source import ProfileError, ProfileSource
 
 log = logging.getLogger("slicewright.profiles")
 
-CACHE_FORMAT = 2                          # 2: subfolder presets are indexed (an index cached as 1 lacks them)
+CACHE_FORMAT = 3                          # 2: subfolder presets are indexed; 3: a model's model_id is kept
 LIBRARY_VENDOR = "OrcaFilamentLibrary"     # the shared vendor every vendor may inherit from
 KINDS = ("machine", "process", "filament", "model")
 _KIND_OF_TYPE = {"machine": "machine", "process": "process", "filament": "filament",
@@ -30,7 +30,7 @@ _KIND_OF_DIR = {"machine": "machine", "process": "process", "filament": "filamen
 # absent field is inherited while an explicitly empty one is not (compat.py).
 _LIST_FIELDS = ("compatible_printers", "compatible_prints")
 _COND_FIELDS = ("compatible_printers_condition", "compatible_prints_condition")
-_INFO_FIELDS = ("nozzle_diameter", "default_materials", "family", "default_print_profile")
+_INFO_FIELDS = ("nozzle_diameter", "default_materials", "family", "default_print_profile", "model_id")
 
 
 def as_list(value: Any) -> list[str]:

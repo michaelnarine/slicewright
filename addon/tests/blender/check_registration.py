@@ -27,6 +27,8 @@ CLASS_NAMES = ("SLICEWRIGHT_PT_diagnostics", "SLICEWRIGHT_OT_copy_diagnostics",
                "SLICEWRIGHT_PG_Printer", "SLICEWRIGHT_OT_printer_add", "SLICEWRIGHT_OT_printer_remove",
                "SLICEWRIGHT_OT_printer_secret", "SLICEWRIGHT_OT_printer_secret_clear",
                "SLICEWRIGHT_OT_printer_trust_cert", "SLICEWRIGHT_OT_printer_forget_pin", "SLICEWRIGHT_OT_printer_test",
+               "SLICEWRIGHT_PT_printers", "SLICEWRIGHT_OT_printers_find", "SLICEWRIGHT_OT_printers_find_cancel",
+               "SLICEWRIGHT_OT_printer_add_found", "SLICEWRIGHT_OT_printer_update_address",
                "SLICEWRIGHT_PG_Send", "SLICEWRIGHT_PT_send", "SLICEWRIGHT_OT_send", "SLICEWRIGHT_OT_send_cancel",
                "SLICEWRIGHT_OT_send_confirm",
                "SLICEWRIGHT_PG_Bake", "SLICEWRIGHT_PT_bake", "SLICEWRIGHT_OT_bake", "SLICEWRIGHT_OT_bake_cancel",
@@ -125,9 +127,11 @@ class RegistrationTests(unittest.TestCase):
             self.assertEqual(cls.bl_order, panel_order(key), key)
         self.assertEqual(sorted(panels, key=lambda k: panels[k].bl_order), list(PANEL_ORDER))
         self.assertEqual(PANEL_ORDER, ("slice", "mode", "plate", "printer", "settings", "object", "paint", "preview",
-                                       "issues", "export", "bake", "send", "workspace", "diagnostics"))
+                                       "issues", "export", "bake", "send", "printers", "workspace",
+                                       "diagnostics"))
         closed = {k for k, c in panels.items() if "DEFAULT_CLOSED" in getattr(c, "bl_options", ())}
-        self.assertEqual(closed, {"settings", "object", "paint", "bake", "send", "workspace", "diagnostics"})
+        self.assertEqual(closed, {"settings", "object", "paint", "bake", "send", "printers", "workspace",
+                                  "diagnostics"})
         self.assertTrue({"slice", "plate", "printer"} <= set(panels) - closed)           # a first-time user sees these open
 
     def test_register_with_the_fake_engine_registers_everything(self):

@@ -375,7 +375,8 @@ class PrinterTests(unittest.TestCase):
         self.assertIn("Network features are off", texts)                   # -b starts with online access off
         self.assertIn("Allow Online Access", texts)
         self.assertIn("Access code: saved", texts)
-        self.assertIn("unsupported by Bambu", texts)
+        self.assertIn("unsupported by", texts)                              # (the kind label wraps)
+        self.assertIn("Not supported by", texts)
         self.assertIn("host", texts.lower())
         self.assertNotIn(SECRET, texts)
 

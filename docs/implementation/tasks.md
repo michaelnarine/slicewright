@@ -73,6 +73,8 @@ Added 2026-11-24, lower priority. PrusaSlicer 3.0 supports several print beds in
 
 ### LAN printer library and discovery
 
+**Library and Bambu discovery built 2026-11-30** (03 section 8.8). Open: try "Find printers" against the owner's P2S and A1 mini (announcement format unverified on them; needs Bambu Studio closed); reading the serial from the printer's certificate so a hand-added printer needs only its address while Bambu Studio is open (community notes say the certificate's common name is the serial); OctoPrint and Moonraker discovery; live status; send to several printers.
+
 Added 2026-11-24 at the owner's request.
 
 Keep a library of registered printers and let the user find printers on the current Wi-Fi/LAN, then send a G-code or `.gcode.3mf` print job to any of them over the LAN.

@@ -191,6 +191,36 @@ def validate(record: PrinterRecord, others: Iterable[PrinterRecord] = (), *, com
     return problems
 
 
+READY, NEEDS_HOST, NEEDS_SERIAL, NEEDS_SECRET, NEEDS_TRUST, NEEDS_FIX = ("ready", "host", "serial", "secret", "trust",
+                                                                      "fix")
+
+
+def next_step(record: PrinterRecord) -> tuple[str, str]:
+    """What the user does next so the printer can be sent to: a step word and a sentence (``ready`` when nothing is
+    left). Only the record is looked at: whether the printer answers is what "Test connection" says."""
+    if not record.host.strip():
+        return NEEDS_HOST, "Enter the printer's IP address or host name"
+    if record.kind == BAMBU_LAN and not record.options.get("serial"):
+        return NEEDS_SERIAL, "Enter the serial number shown on the printer"
+    if SECRET_REQUIRED.get(record.kind) and not record.secret_saved:
+        return NEEDS_SECRET, f"Set the {secret_noun(record.kind)}"
+    problems = validate(record, complete=True)
+    if problems:
+        return NEEDS_FIX, problems[0].message
+    if uses_pinning(record) and pinned_fingerprint(record) is None:
+        return NEEDS_TRUST, "Test the connection and trust the printer's certificate"
+    return READY, "Ready to send"
+
+
+def with_serial(records: Iterable[PrinterRecord], serial: str) -> PrinterRecord | None:
+    """The saved Bambu printer with this serial number (compared without case), or ``None``."""
+    wanted = serial.strip().upper()
+    for record in records:
+        if wanted and record.kind == BAMBU_LAN and str(record.options.get("serial", "")).upper() == wanted:
+            return record
+    return None
+
+
 def base_url(record: PrinterRecord) -> str:
     """``scheme://host[:port][base_path]`` for the HTTP kinds (later layers' clients start from this)."""
     if record.kind not in (OCTOPRINT, MOONRAKER):

@@ -18,31 +18,40 @@ def _search_presets(self, _context, text):
     return picker.search_printers(text)
 
 
+def _changed(self, _context):
+    from . import printer_store
+    printer_store.changed(self)                  # saved to the library file at once (03 section 8.5)
+
+
 class SLICEWRIGHT_PG_Printer(bpy.types.PropertyGroup):
     id: StringProperty(options={"HIDDEN"})
-    name: StringProperty(name="Name", default="Printer", maxlen=core.MAX_NAME,
+    expanded: BoolProperty(name="Show settings", default=True, description="Show this printer's settings")
+    name: StringProperty(name="Name", default="Printer", maxlen=core.MAX_NAME, update=_changed,
                          description="How this printer is named in the add-on")
-    kind: EnumProperty(name="Kind", items=[(k, core.KIND_LABELS[k], "") for k in core.KINDS], default=core.OCTOPRINT)
-    host: StringProperty(name="Host", maxlen=core.MAX_HOST,
+    kind: EnumProperty(name="Kind", items=[(k, core.KIND_LABELS[k], "") for k in core.KINDS], default=core.OCTOPRINT,
+                       update=_changed)
+    host: StringProperty(name="Host", maxlen=core.MAX_HOST, update=_changed,
                          description="Host name or IP address of the printer, without http:// or a port")
-    port: IntProperty(name="Port", min=0, max=65535, default=0,
+    port: IntProperty(name="Port", min=0, max=65535, default=0, update=_changed,
                       description="0 uses the default for the kind (80, 7125 for Moonraker; 443 with HTTPS)")
-    use_https: BoolProperty(name="HTTPS", default=False, description="Talk to the printer over HTTPS")
+    use_https: BoolProperty(name="HTTPS", default=False, update=_changed,
+                            description="Talk to the printer over HTTPS")
     tls_mode: EnumProperty(
-        name="Certificate", default="verify",
+        name="Certificate", default="verify", update=_changed,
         items=[("verify", "Verify", "Check the certificate like a web browser"),
                ("pin", "Trust this device's certificate",
                 "For a self-signed certificate: remember the certificate's fingerprint the first time and require it "
                 "from then on")])
-    base_path: StringProperty(name="Base path", maxlen=core.MAX_OPTION_VALUE,
+    base_path: StringProperty(name="Base path", maxlen=core.MAX_OPTION_VALUE, update=_changed,
                               description="Path prefix when the printer sits behind a reverse proxy (starts with /)")
-    serial: StringProperty(name="Serial number", maxlen=32, description="The printer's serial number (letters and digits)")
-    pin: StringProperty(options={"HIDDEN"}, maxlen=64,
+    serial: StringProperty(name="Serial number", maxlen=32, update=_changed,
+                           description="The printer's serial number (letters and digits)")
+    pin: StringProperty(options={"HIDDEN"}, maxlen=64, update=_changed,
                         description="SHA-256 of the certificate the user trusted for this device (public, not a secret)")
-    preset: StringProperty(name="Printer preset", search=_search_presets,
+    preset: StringProperty(name="Printer preset", search=_search_presets, update=_changed,
                            description="The Slicewright printer preset this machine goes with")
-    secret_ref: StringProperty(options={"HIDDEN"})
-    secret_saved: BoolProperty(options={"HIDDEN"}, default=False,
+    secret_ref: StringProperty(options={"HIDDEN"}, update=_changed)
+    secret_saved: BoolProperty(options={"HIDDEN"}, default=False, update=_changed,
                                description="A secret has been saved for this printer (the secret is not stored here)")
 
 
@@ -64,8 +73,19 @@ def to_record(pg) -> core.PrinterRecord:
                               secret_saved=pg.secret_saved)
 
 
+def is_ready(record: core.PrinterRecord) -> bool:
+    return core.next_step(record)[0] == core.READY
+
+
 def fill(pg, record: core.PrinterRecord) -> None:
-    """Copy a record into a property group (adding a printer, tests)."""
+    """Copy a record into a property group (adding a printer, loading the library, tests). Writes nothing to the library:
+    the caller saves, if there is something new to save."""
+    from . import printer_store
+    with printer_store.suspended():
+        _fill(pg, record)
+
+
+def _fill(pg, record: core.PrinterRecord) -> None:
     pg.id, pg.name, pg.kind, pg.host, pg.port = record.id, record.name, record.kind, record.host, record.port
     pg.use_https = bool(record.options.get("https"))
     pg.tls_mode = record.options.get("tls", "verify")

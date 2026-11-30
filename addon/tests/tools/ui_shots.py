@@ -1509,6 +1509,29 @@ def s_preferences_printers():
                             panels={"shots_prefs"}))
 
 
+def s_printers_panel():
+    """The "My printers" panel: a search result (put in by hand, nothing is listened to) and a saved Bambu printer."""
+    from slicewright.blender import discovery
+    from slicewright.core.network import access
+    from slicewright.core.network.access import Access
+    from slicewright.core.network.discovery import Found
+    access.set_provider(lambda: Access(True))        # only changes what the UI asks; no connection is made
+    prefs = STATE["prefs"]
+    prefs.printers.clear()
+    STATE.pop("printer_pg", None)
+    first = Found("00EXAMPLE0000001", "192.0.2.10", "Example P2S", "N7", "lan")       # TEST-NET-1: never routable
+    second = Found("00EXAMPLE0000002", "192.0.2.11", "Example A1 mini", "N1", "lan")
+    discovery._state.found = {p.serial: p for p in (first, second)}
+    discovery._state.level, discovery._state.text = "INFO", "Found 2 printers"
+    bpy.ops.slicewright.printer_add_found(serial=first.serial)
+    try:
+        return (yield from shot("printers_panel", "My printers: two found (examples), one of them saved and not set up yet",
+                                panels={"printers"}))
+    finally:
+        discovery.clear()
+        prefs.printers.clear()
+
+
 STEPS = [
     ("prepare_empty", s_prepare_empty), ("prepare_cube", s_prepare_cube), ("prepare_multi", s_prepare_multi),
     ("plate_mesh", s_plate_mesh), ("plate_mesh_off", s_plate_mesh_off), ("plate_mesh_preview", s_plate_mesh_preview),
@@ -1520,7 +1543,7 @@ STEPS = [
     ("mode_switch_preview", s_mode_switch_preview), ("mode_switch_prepare", s_mode_switch_prepare),
     ("export_panel", s_export_panel), ("send_panel_gate_off", s_send_panel_gate_off),
     ("send_panel_gate_on", s_send_panel_gate_on), ("bake_panel", s_bake_panel), ("baked_result", s_baked_result),
-    ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers), ("zcontour", s_zcontour), ("brick_layers", s_brick_layers), ("curved_layers", s_curved_layers),
+    ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers), ("printers_panel", s_printers_panel), ("zcontour", s_zcontour), ("brick_layers", s_brick_layers), ("curved_layers", s_curved_layers),
     ("preview_model_new_views", s_preview_model_new_views), ("preview_model_reopen", s_preview_model_reopen), ("preview_sliders_unregister", s_preview_sliders_unregister),
 ]
 NEEDS_SLICE = {"preview_model_new_views", "preview_model_reopen", "preview_sliders_workspace", "preview_sliders", "preview_sliders_navigate", "preview_sliders_hidden", "preview_sliders_unregister", "slicer_workspace", "plate_mesh_preview", "preview_model_hidden", "preview_model_ghost", "preview_model_shown", "preview_layers_features", "mode_switch_preview", "mode_switch_prepare", "export_panel",
