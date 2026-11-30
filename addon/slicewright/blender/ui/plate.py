@@ -62,6 +62,11 @@ class SLICEWRIGHT_PT_plate(bpy.types.Panel):
         add_on_prefs = prefs.get()
         if isinstance(add_on_prefs, bpy.types.AddonPreferences):
             layout.prop(add_on_prefs, "show_plate_mesh")
+        layout.prop(props, "curved_layers")
+        if props.curved_layers:
+            col = layout.box().column(align=True)
+            draw_wrapped(col, "One object with a gently curved top (10 degrees at most), standing on a base at least "
+                              "twice as tall as the relief. Not print tested.", "INFO", indent=2)
 
 
 classes = (SLICEWRIGHT_PT_plate,)

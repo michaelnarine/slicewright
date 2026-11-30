@@ -8,8 +8,10 @@ extracted with the full pre-slice check (03 section 4.3), whose issues travel wi
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
+from ..core import relief
 from ..core.profiles import edits
 from ..engine.jobs import SliceRequest
 from . import config_pg, extract, library, user_presets
@@ -114,11 +116,41 @@ def project_overrides(printer: dict, filaments: list[dict]) -> dict | None:
     }
 
 
+_curved: dict = {}          # the last curved-layer preparation: staleness asks again after every edit
+
+
+def curved(sw, process: dict, objects: list):
+    """What curved layers make of the request (``relief.Applied``), or ``None`` when they are off. Raises
+    :class:`InputError` when the plate cannot be sliced that way."""
+    if not sw.curved_layers:
+        return None
+    for ob in objects:
+        if not ob.key:
+            ob.compute_key()
+    key = (tuple(o.key for o in objects), str(process.get("initial_layer_print_height")))
+    if _curved.get("key") != key:
+        try:
+            done = relief.apply(process, objects)
+        except relief.ReliefError as exc:
+            raise InputError(f"Curved layers: {exc}") from exc
+        for ob in done.objects:
+            ob.compute_key()
+        _curved.update(key=key, done=done)
+    done = _curved["done"]
+    extra = {k: done.process[k] for k in (relief.KEY, "enable_arc_fitting")}
+    return replace(done, process={**process, **extra})
+
+
 def build_request(context, threads: int = 0) -> SliceRequest:
     """The request for the plate of ``context.scene``. Raises :class:`InputError` for missing presets."""
     scene = context.scene
     printer, process, filaments = gather_presets(scene.slicewright)
     extraction = extract.check_plate(context)
-    return SliceRequest(printer, process, filaments, extraction.objects, project=project_overrides(printer, filaments),
-                        threads=threads, preset_keys=preset_keys(scene.slicewright, printer, process, filaments),
-                        issues=extraction.issues, tag=scene.name)
+    objects, issues = extraction.objects, list(extraction.issues)
+    keys = preset_keys(scene.slicewright, printer, process, filaments)
+    bent = curved(scene.slicewright, process, objects) if objects else None
+    if bent is not None:
+        process, objects = bent.process, bent.objects
+        issues.append(extract.issue("info", "curved_layers", bent.note, objects[0].name))
+    return SliceRequest(printer, process, filaments, objects, project=project_overrides(printer, filaments),
+                        threads=threads, preset_keys=keys, issues=issues, tag=scene.name)

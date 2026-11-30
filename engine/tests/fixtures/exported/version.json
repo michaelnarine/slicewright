@@ -24,7 +24,8 @@
   "0014-gcodeprocessor-object-label-from-comment",
   "0015-thread-no-locale-barrier",
   "0016-deps-zlib-fdopen-macos15-sdk",
-  "0017-brick-layers"
+  "0017-brick-layers",
+  "0018-curved-layers"
  ],
  "source_url": "https://github.com/michaelnarine/slicewright/releases/tag/engine-v1.0.0.dev0",
  "version": "1.0.0.dev0"

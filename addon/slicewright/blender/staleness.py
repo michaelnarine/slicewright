@@ -189,19 +189,24 @@ def current_key(scene, *, objects: bool) -> str | None:
     from . import extract, slice_inputs
     sw = scene.slicewright
     keys = _rt.object_keys.get(scene.name)
+    extracted = []
     offset = tuple(float(c) for c in frame.offset_mm(scene))
     if keys is not None and _rt.offset.get(scene.name) != offset:
         keys = None            # the bed centre moved (printer or bed change): the objects' bed-frame vertices moved with it
-    if keys is None or objects:
+    if keys is None or objects or sw.curved_layers:      # curved layers work from the meshes, not only their keys
         _rt.offset[scene.name] = offset
         stats["extractions"] += 1
-        keys = [o.key for o in extract.extract_plate(bpy.context).objects]
+        extracted = extract.extract_plate(bpy.context).objects
+        keys = [o.key for o in extracted]
         _rt.object_keys[scene.name] = keys
         _rt.plate[scene.name] = _plate_info(scene)
     try:
         printer, process, filaments = slice_inputs.gather_presets(sw)
+        bent = slice_inputs.curved(sw, process, extracted) if sw.curved_layers and keys else None
     except slice_inputs.InputError:
         return None
+    if bent is not None:
+        process, keys = bent.process, [o.key for o in bent.objects]
     sc = registry.state.status.module
     config = jobs.normalized_config(sc, printer, process, filaments, slice_inputs.project_overrides(printer, filaments))
     stats["key_computes"] += 1

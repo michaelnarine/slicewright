@@ -89,6 +89,12 @@ class SLICEWRIGHT_PG_Scene(bpy.types.PropertyGroup):
         description="Settings pinned to the top of the Settings panel, one key per line, in pin order. Stored with "
                     "the scene (the .blend), not in the add-on preferences; pinning never changes a slice")
 
+    curved_layers: BoolProperty(
+        name="Curved layers (experimental)", default=False, update=staleness.inputs_changed,
+        description="Bend the layers to follow the gently curved top of the one object on the plate: its top is "
+                    "flattened for slicing and the toolpaths are bent back. The base must be at least twice as tall "
+                    "as the relief. Not print tested")
+
     preview: PointerProperty(type=preview_props.SLICEWRIGHT_PG_preview)
 
     # Slice job runtime state (03 sections 2.1 and 6). Blender's SKIP_SAVE does not keep a property

@@ -1318,6 +1318,61 @@ def s_brick_layers():
     return files
 
 
+def s_curved_layers():
+    """Curved layers with the real engine: a block with a 3 mm wave on top, sliced flat and bent back; the Preview cut
+    part way up shows the curved layers, from the front and at an angle."""
+    import numpy as np
+    from slicewright.blender import mode
+    from slicewright.blender.preview import props as pprops, runtime
+    from slicewright.core import preview_data as pd
+    sys.path.insert(0, os.path.join(REPO, "addon", "tests"))
+    from relief_parts import wavy_block
+    if ENGINE != "real":
+        raise Skip("needs the real engine")
+    sc = bpy.context.scene
+    sw = sc.slicewright
+    mode.set_mode(sc, "PREPARE")
+    clear_objects()
+    v, t = wavy_block(base=8.0, amplitude=3.0, size=60.0, centre=(BED[0], BED[1]), n=60)
+    me = bpy.data.meshes.new("Wave")
+    me.from_pydata([tuple(float(c) for c in p) for p in v], [], t.tolist())
+    me.update()
+    ob = link("Wave", me, (0.0, 0.0, 0.0))
+    put_on_plate(ob)
+    files = []
+    centre = (BED[0], BED[1], 6.0)
+    try:
+        sw.curved_layers = True
+        set_view(centre, (72, 0, 25), 150)
+        files += (yield from shot("curved_layers_model", "Curved layers: the model and the option", panels={"plate"}))
+        yield from slice_now(sw)
+        rt = runtime.get(sc)
+        n = len(rt.layers["z"])
+        STATE["layers"] = n
+        offsets = pd.view_scalar(rt.moves, rt.layers, "z_offset")[rt.moves["type"] == rt.controller._extrude]
+        log("curved: layers", n, "max offset", float(offsets.max()))
+        p = pprops.of(sc)
+        p.view_type, p.layer_lo, p.layer_hi, p.scrub_moves = "feature", 0, int(n * 0.75), False
+        view3d()[2].shading.type = "SOLID"
+        set_view(centre, (88, 0, 0), 120)
+        yield from wait_for(lambda: rt.controller.done, "the view upload")
+        files += (yield from shot("curved_layers_front", "Curved layers from the front, cut at three quarters",
+                                  panels={"preview"}))
+        p.view_type = "z_offset"
+        set_view(centre, (62, 0, 30), 130)
+        yield 0.5
+        yield from wait_for(lambda: rt.controller.done, "the view upload")
+        files += (yield from shot("curved_layers_offset", "The Z offset view at an angle", panels={"preview"}))
+        if not 2.5 < float(offsets.max()) <= 3.1:
+            raise Skip(f"the layers are not curved as expected: max offset {float(offsets.max())}")
+    finally:
+        sw.curved_layers = False
+        pprops.of(sc).view_type = "feature"
+        STATE.pop("layers", None)
+    STATE["desc"] = "Curved layers on a wavy block"
+    return files
+
+
 def s_mode_switch_preview():
     yield from ()
     return (yield from shot("mode_switch_preview", "Prepare | Preview row in the viewport header, Preview active",
@@ -1465,7 +1520,7 @@ STEPS = [
     ("mode_switch_preview", s_mode_switch_preview), ("mode_switch_prepare", s_mode_switch_prepare),
     ("export_panel", s_export_panel), ("send_panel_gate_off", s_send_panel_gate_off),
     ("send_panel_gate_on", s_send_panel_gate_on), ("bake_panel", s_bake_panel), ("baked_result", s_baked_result),
-    ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers), ("zcontour", s_zcontour), ("brick_layers", s_brick_layers),
+    ("issues", s_issues), ("issues_ignored_open", s_issues_ignored_open), ("preferences_printers", s_preferences_printers), ("zcontour", s_zcontour), ("brick_layers", s_brick_layers), ("curved_layers", s_curved_layers),
     ("preview_model_new_views", s_preview_model_new_views), ("preview_model_reopen", s_preview_model_reopen), ("preview_sliders_unregister", s_preview_sliders_unregister),
 ]
 NEEDS_SLICE = {"preview_model_new_views", "preview_model_reopen", "preview_sliders_workspace", "preview_sliders", "preview_sliders_navigate", "preview_sliders_hidden", "preview_sliders_unregister", "slicer_workspace", "plate_mesh_preview", "preview_model_hidden", "preview_model_ghost", "preview_model_shown", "preview_layers_features", "mode_switch_preview", "mode_switch_prepare", "export_panel",

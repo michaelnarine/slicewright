@@ -241,6 +241,9 @@ A Prepare-mode operator that **moves Blender objects** with undo: build a transi
 
 ---
 
+### 4.7 Curved layers (experimental relief, implemented)
+`Scene.slicewright.curved_layers` (Plate panel). `core/relief.py` measures how far the one object's top stands above its lowest point on a 1 mm grid, cuts the mesh until no edge is longer than 1.5 mm in XY, and presses it flat: a planar height `z'` ends at `z' + w(z') * f(x, y)`, `w` going from 0 at the first layer to 1 at the flat part's top. `slice_inputs.curved` puts the flattened mesh, `z_warp_field` and `enable_arc_fitting = 0` into the slice request (and into the staleness key); the engine bends the layers' G-code back (patch 0018), so preview, sliders, bake and export need nothing special. Refused with a reason: not exactly one object, not on the bed, a flat top, a slope over 10 degrees (steps count), a base less than twice the relief; the engine also refuses supports, several filaments, arc fitting, absolute E, spiral vase, by-object, Z contouring and brick layers. The slider's heights are the flat layers' (nominal); the "Z offset" view shows the bend. **Not print tested; the toolhead clearance has not been measured.**
+
 ## 5. Painting
 
 ### 5.1 Storage

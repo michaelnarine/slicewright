@@ -13,6 +13,7 @@ from __future__ import annotations
 # On/off flags per extruder are "ints" holding 0 or 1 (the fake composes only a few vector types).
 _GROUPS = {
     ("process", "Quality"): [
+        ("z_warp_field", "string", "", {"mode": "develop"}),
         ("zaa_enabled", "bool", "0", {"mode": "expert", "scope": "region"}),
         ("zaa_min_z", "float", "0.05", {"min": 0, "mode": "expert", "scope": "region"}),
         ("zaa_minimize_perimeter_height", "float", "35", {"min": 0, "max": 90, "mode": "expert", "scope": "region"}),

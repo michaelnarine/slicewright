@@ -1,0 +1,509 @@
+From: Michael Narine <michael@verita-ai.com>
+Date: Mon, 30 Nov 2026 09:00:00 -0500
+Subject: [PATCH] Curved layers (experimental): bend the layer G-code with a height field
+
+A new option, z_warp_field, holds a height field f(x, y) set by the application. The part is sliced flat from a
+mesh whose curved top was pressed down; the layers' G-code is then bent back before it is written and parsed:
+every move rises by w(z) * f(x, y), w going from 0 at the first layer to 1 at the flat part's top. Moves are cut
+into pieces of 0.5 mm, printing moves extrude more where the bend makes a layer thicker, and after the last layer
+the nozzle first climbs above the part's real top, which the end G-code is told as max_layer_z. Preview, time
+estimate and .gcode.3mf come from the bent file. Print::validate refuses more than one object or filament,
+spiral vase, by-object printing, supports, rafts, arc fitting, absolute E, Z contouring, brick layers and a
+relief taller than half the flat part. The field is left out of the G-code's config block.
+
+Not tested on a printer. G-code is unchanged while the option is empty.
+
+Purpose: Offer gently curved layers that follow a part's top surface.
+SPDX-License-Identifier: AGPL-3.0-only
+Upstream-Status: Not-upstreamable depends on the Slicewright add-on to build the field and flatten the mesh
+Orca-Base: v2.4.2
+---
+diff --git a/src/libslic3r/CMakeLists.txt b/src/libslic3r/CMakeLists.txt
+index 3f43afcb..148e330b 100644
+--- a/src/libslic3r/CMakeLists.txt
++++ b/src/libslic3r/CMakeLists.txt
+@@ -222,6 +222,8 @@ set(lisbslic3r_sources
+     GCode/ConflictChecker.cpp
+     GCode/ConflictChecker.hpp
+     GCode/CoolingBuffer.cpp
++    GCode/ZWarp.cpp
++    GCode/ZWarp.hpp
+     GCode/CoolingBuffer.hpp
+     GCode/TimelapsePosPicker.cpp
+     GCode/TimelapsePosPicker.hpp
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index 31513d51..37afd817 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -6,6 +6,7 @@
+ #include "libslic3r.h"
+ #include "I18N.hpp"
+ #include "GCode.hpp"
++#include "GCode/ZWarp.hpp"
+ #include "Exception.hpp"
+ #include "ExtrusionEntity.hpp"
+ #include "EdgeGrid.hpp"
+@@ -2474,6 +2475,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
+     m_last_height  = 0.f;
+     m_last_layer_z = 0.f;
+     m_max_layer_z  = 0.f;
++    m_z_warp.reset();
++    if (!print.config().z_warp_field.value.empty()) {
++        std::string error;
++        m_z_warp = ZWarp::parse(print.config().z_warp_field.value, error);      // Print::validate has checked it
++        if (!m_z_warp)
++            throw Slic3r::RuntimeError("Curved layers: " + error);
++        m_z_warp->set_limits(print.objects().front()->config().layer_height.value, print.config().printable_height.value);
++    }
+     m_last_width = 0.f;
+     m_is_role_based_fan_on.fill(false);
+     m_role_based_fan_marker_layer.fill(-1);
+@@ -3447,7 +3456,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
+     }
+     //BBS: the last retraction
+     // Write end commands to file.
+-    file.write(this->retract(false, true));
++    if (m_z_warp) {
++        // Curved layers stand higher than their nominal Z: bend the last retraction too, then go straight up above the
++        // part's real top before any end G-code moves, and tell that G-code the real height.
++        file.write(m_z_warp->process(this->retract(false, true)));
++        m_max_layer_z += float(m_z_warp->max_rise());
++        file.write(m_writer.travel_to_z(m_max_layer_z + 0.5, "clear the curved layers", true));
++    } else
++        file.write(this->retract(false, true));
+ 
+     // if needed, write the gcode_label_objects_end
+     {
+@@ -3724,6 +3740,14 @@ void GCode::process_layers(
+         [&output_stream](std::string s) { output_stream.write(s); }
+     );
+ 
++    const auto z_warp = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
++        [warp = this->m_z_warp.get()](std::string in) -> std::string {
++            if (warp == nullptr)
++                return in;
++            CNumericLocalesSetter locales_setter;
++            return warp->process(in);
++        });
++
+     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
+             [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
+ 
+@@ -3746,13 +3770,13 @@ void GCode::process_layers(
+ 
+     // The pipeline elements are joined using const references, thus no copying is performed.
+     if (m_spiral_vase && m_pressure_equalizer)
+-        tbb::parallel_pipeline(12, generator & spiral_mode & pressure_equalizer & cooling & fan_mover & output);
++        tbb::parallel_pipeline(12, generator & spiral_mode & pressure_equalizer & cooling & fan_mover & z_warp & output);
+     else if (m_spiral_vase)
+-    	tbb::parallel_pipeline(12, generator & spiral_mode & cooling & fan_mover & output);
++    	tbb::parallel_pipeline(12, generator & spiral_mode & cooling & fan_mover & z_warp & output);
+     else if	(m_pressure_equalizer)
+-        tbb::parallel_pipeline(12, generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
++        tbb::parallel_pipeline(12, generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & z_warp & output);
+     else
+-    	tbb::parallel_pipeline(12, generator & cooling & fan_mover & pa_processor_filter & output);
++    	tbb::parallel_pipeline(12, generator & cooling & fan_mover & pa_processor_filter & z_warp & output);
+ 
+ }
+ 
+@@ -3824,6 +3848,14 @@ void GCode::process_layers(
+         [&output_stream](std::string s) { output_stream.write(s); }
+     );
+ 
++    const auto z_warp = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
++        [warp = this->m_z_warp.get()](std::string in) -> std::string {
++            if (warp == nullptr)
++                return in;
++            CNumericLocalesSetter locales_setter;
++            return warp->process(in);
++        });
++
+     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
+         [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
+ 
+@@ -3844,13 +3876,13 @@ void GCode::process_layers(
+ 
+     // The pipeline elements are joined using const references, thus no copying is performed.
+     if (m_spiral_vase && m_pressure_equalizer)
+-        tbb::parallel_pipeline(12, generator & spiral_mode & pressure_equalizer & cooling & fan_mover & output);
++        tbb::parallel_pipeline(12, generator & spiral_mode & pressure_equalizer & cooling & fan_mover & z_warp & output);
+     else if (m_spiral_vase)
+-    	tbb::parallel_pipeline(12, generator & spiral_mode & cooling & fan_mover & output);
++    	tbb::parallel_pipeline(12, generator & spiral_mode & cooling & fan_mover & z_warp & output);
+     else if	(m_pressure_equalizer)
+-        tbb::parallel_pipeline(12, generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
++        tbb::parallel_pipeline(12, generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & z_warp & output);
+     else
+-    	tbb::parallel_pipeline(12, generator & cooling & fan_mover & pa_processor_filter & output);
++    	tbb::parallel_pipeline(12, generator & cooling & fan_mover & pa_processor_filter & z_warp & output);
+ }
+ 
+ std::string GCode::placeholder_parser_process(const std::string &name, const std::string &templ, unsigned int current_filament_id, const DynamicConfig *config_override)
+@@ -5626,7 +5658,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
+         "printhost_cafile"sv,
+         "printhost_user"sv,
+         "printhost_password"sv,
+-        "printhost_port"sv
++        "printhost_port"sv,
++        "z_warp_field"sv            // thousands of numbers; the bent moves are in the file itself
+     });
+     auto is_banned = [](const std::string &key) {
+         return banned_keys.find(key) != banned_keys.end();
+diff --git a/src/libslic3r/GCode.hpp b/src/libslic3r/GCode.hpp
+index a83b96d9..a676bcdc 100644
+--- a/src/libslic3r/GCode.hpp
++++ b/src/libslic3r/GCode.hpp
+@@ -39,6 +39,7 @@ namespace Slic3r {
+ 
+ // Forward declarations.
+ class GCode;
++class ZWarp;
+ 
+ namespace CustomGCode{ struct Item; }
+ struct PrintInstance;
+@@ -526,6 +527,8 @@ private:
+     std::set<ObjectID>              m_objsWithBrim; // indicates the objs with brim
+     std::set<ObjectID>              m_objSupportsWithBrim; // indicates the objs' supports with brim
+     // Cache for custom seam enforcers/blockers for each layer.
++    // Curved layers: bends the planar G-code of the layers (config z_warp_field); null when that is empty.
++    std::shared_ptr<ZWarp>              m_z_warp;
+     SeamPlacer                          m_seam_placer;
+ 
+     ExtrusionQualityEstimator m_extrusion_quality_estimator;
+diff --git a/src/libslic3r/GCode/ZWarp.cpp b/src/libslic3r/GCode/ZWarp.cpp
+new file mode 100644
+index 00000000..9c534626
+--- /dev/null
++++ b/src/libslic3r/GCode/ZWarp.cpp
+@@ -0,0 +1,187 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++#include "ZWarp.hpp"
++
++#include "../Exception.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <sstream>
++#include <locale>
++
++namespace Slic3r {
++
++// Longest XY piece a bent move is cut into (mm).
++static constexpr double MAX_PIECE = 0.5;
++static constexpr int    MAX_NODES = 1 << 20;
++
++std::unique_ptr<ZWarp> ZWarp::parse(const std::string &text, std::string &error)
++{
++    std::istringstream in(text);
++    in.imbue(std::locale::classic());
++    auto warp = std::make_unique<ZWarp>();
++    if (!(in >> warp->m_x0 >> warp->m_y0 >> warp->m_step >> warp->m_nx >> warp->m_ny >> warp->m_z0 >> warp->m_z1)) {
++        error = "the height field header is incomplete";
++        return nullptr;
++    }
++    if (warp->m_nx < 2 || warp->m_ny < 2 || double(warp->m_nx) * warp->m_ny > MAX_NODES || !(warp->m_step > 0) ||
++        !(warp->m_z1 > warp->m_z0)) {
++        error = "the height field grid is not usable";
++        return nullptr;
++    }
++    warp->m_values.resize(size_t(warp->m_nx) * warp->m_ny);
++    for (double &value : warp->m_values) {
++        if (!(in >> value) || !std::isfinite(value) || value < 0) {
++            error = "the height field needs one rise of 0 or more per grid node";
++            return nullptr;
++        }
++        warp->m_max_rise = std::max(warp->m_max_rise, value);
++    }
++    double extra;
++    if (in >> extra) {
++        error = "the height field has more values than its grid";
++        return nullptr;
++    }
++    return warp;
++}
++
++double ZWarp::weight(double z) const { return std::clamp((z - m_z0) / (m_z1 - m_z0), 0., 1.); }
++
++double ZWarp::rise(double x, double y) const
++{
++    const double u = (x - m_x0) / m_step, v = (y - m_y0) / m_step;
++    if (u < 0 || v < 0 || u > m_nx - 1 || v > m_ny - 1)
++        return 0.;
++    const int    i = std::min(int(u), m_nx - 2), j = std::min(int(v), m_ny - 2);
++    const double a = u - i, b = v - j;
++    auto         at = [this](int col, int row) { return m_values[size_t(row) * m_nx + col]; };
++    return (1 - b) * ((1 - a) * at(i, j) + a * at(i + 1, j)) + b * ((1 - a) * at(i, j + 1) + a * at(i + 1, j + 1));
++}
++
++std::string ZWarp::process(const std::string &gcode)
++{
++    std::string out;
++    out.reserve(gcode.size() * 2);
++    const char *p = gcode.data(), *end = p + gcode.size();
++    while (p < end) {
++        const char *eol = std::find(p, end, '\n');
++        this->process_line(p, eol, out);
++        if (eol < end)
++            out += '\n';
++        p = eol + 1;
++    }
++    return out;
++}
++
++void ZWarp::process_line(const char *begin, const char *end, std::string &out)
++{
++    const char *comment = std::find(begin, end, ';');
++    const std::string code(begin, comment);
++    if (code.size() < 2 || code[0] != 'G') {
++        out.append(begin, end);
++        return;
++    }
++    char *after = nullptr;
++    const long command = std::strtol(code.c_str() + 1, &after, 10);
++    if (after == code.c_str() + 1 || (*after != '\0' && *after != ' ') ||
++        (command != 0 && command != 1 && command != 2 && command != 3 && command != 90 && command != 91 && command != 92)) {
++        out.append(begin, end);
++        return;
++    }
++    if (command == 90 || command == 91) {
++        m_relative = command == 91;
++        out.append(begin, end);
++        return;
++    }
++    // The words of the line: letter and value.
++    double value[26];
++    bool   has[26] = {};
++    std::string others;
++    for (const char *s = after; *s != '\0';) {
++        if (*s == ' ' || *s == '\r' || *s == '\t') { ++s; continue; }
++        const char letter = *s++;
++        char *rest = nullptr;
++        const double number = std::strtod(s, &rest);
++        if (letter >= 'A' && letter <= 'Z' && rest != s) {
++            value[letter - 'A'] = number;
++            has[letter - 'A'] = true;
++        }
++        s = rest != s ? rest : s;
++    }
++    const bool   hx = has['X' - 'A'], hy = has['Y' - 'A'], hz = has['Z' - 'A'], he = has['E' - 'A'], hf = has['F' - 'A'];
++    const double x = hx ? value['X' - 'A'] : 0, y = hy ? value['Y' - 'A'] : 0, z = hz ? value['Z' - 'A'] : 0;
++    if (command == 92 || m_relative) {
++        // G92 redefines the position; relative moves (printer snippets) pass as they are and shift it.
++        if (hx) m_x = (command == 92 ? x : m_x + x);
++        if (hy) m_y = (command == 92 ? y : m_y + y);
++        if (hz) m_z = (command == 92 ? z : m_z + z);
++        out.append(begin, end);
++        return;
++    }
++    const bool   arc = command == 2 || command == 3;
++    const double nx = hx ? x : m_x, ny = hy ? y : m_y, nz = hz ? z : m_z;
++    const bool   from_known = m_has_x && m_has_y && m_has_z;
++    const bool   to_known = (m_has_x || hx) && (m_has_y || hy) && (m_has_z || hz);
++    const double px = m_x, py = m_y, pz = m_z;
++    m_x = nx; m_y = ny; m_z = nz;
++    m_has_x = m_has_x || hx; m_has_y = m_has_y || hy; m_has_z = m_has_z || hz;
++
++    // Nothing to bend: no motion, position not known yet, or below where the bend starts.
++    if ((!hx && !hy && !hz && !arc) || !to_known || (this->weight(nz) == 0. && (!from_known || this->weight(pz) == 0.))) {
++        out.append(begin, end);
++        return;
++    }
++    auto bent = [this](double zp, double xp, double yp) {
++        const double result = zp + this->weight(zp) * this->rise(xp, yp);
++        if (m_max_z > 0 && result > m_max_z + 1e-6)
++            throw Slic3r::RuntimeError("Curved layers reach above the printable height");
++        return result;
++    };
++    char buffer[64];
++    auto word = [&buffer, &out](char letter, double v, const char *format) {
++        std::snprintf(buffer, sizeof(buffer), format, v);
++        out += ' ';
++        out += letter;
++        out += buffer;
++    };
++    if (arc) {
++        // Printer snippets and lifts only (arc fitting is off): bend where the arc ends.
++        out += command == 2 ? "G2" : "G3";
++        if (hx) word('X', nx, "%.3f");
++        if (hy) word('Y', ny, "%.3f");
++        word('Z', bent(nz, nx, ny), "%.3f");
++        for (const char letter : { 'I', 'J', 'R', 'P' })
++            if (has[letter - 'A']) word(letter, value[letter - 'A'], "%.5g");
++        if (he) word('E', value['E' - 'A'], "%.5f");
++        if (hf) word('F', value['F' - 'A'], "%.6g");
++        if (comment < end) { out += ' '; out.append(comment, end); }
++        return;
++    }
++    const double length = from_known ? std::hypot(nx - px, ny - py) : 0.;
++    const int    pieces = std::max(1, int(std::ceil(length / MAX_PIECE)));
++    const double e = he ? value['E' - 'A'] : 0.;
++    for (int i = 1; i <= pieces; ++i) {
++        const double t = double(i) / pieces, mid = (i - 0.5) / pieces;
++        const double sx = from_known ? px + (nx - px) * t : nx, sy = from_known ? py + (ny - py) * t : ny,
++                     sz = from_known ? pz + (nz - pz) * t : nz;
++        out += command == 0 ? "G0" : "G1";
++        if (hx || length > 0) word('X', sx, "%.3f");
++        if (hy || length > 0) word('Y', sy, "%.3f");
++        word('Z', bent(sz, sx, sy), "%.3f");
++        if (he) {
++            double part = e / pieces;
++            if (e > 0 && length > 0) {
++                // A bent layer is thicker where the bend grows with height: extrude to match.
++                const double mx = px + (nx - px) * mid, my = py + (ny - py) * mid, mz = pz + (nz - pz) * mid;
++                part *= 1. + this->rise(mx, my) * (this->weight(mz) - this->weight(mz - m_layer_height)) / m_layer_height;
++            }
++            word('E', part, "%.5f");
++        }
++        if (hf && i == 1) word('F', value['F' - 'A'], "%.6g");
++        if (i == 1 && comment < end) { out += ' '; out.append(comment, end); }
++        if (i < pieces) out += '\n';
++    }
++}
++
++} // namespace Slic3r
+diff --git a/src/libslic3r/GCode/ZWarp.hpp b/src/libslic3r/GCode/ZWarp.hpp
+new file mode 100644
+index 00000000..3c90734b
+--- /dev/null
++++ b/src/libslic3r/GCode/ZWarp.hpp
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Curved layers (Slicewright, experimental): the part is sliced flat from a mesh whose curved top was pressed down, and
++// this pass bends the planar G-code back up. Every move rises by w(z) * f(x, y): f is a height field over the bed, w
++// goes from 0 at the first layer to 1 at the flat part's top.
++#pragma once
++
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace Slic3r {
++
++class ZWarp
++{
++public:
++    // "x0 y0 step nx ny z0 z1 v(0,0) v(1,0) ... v(nx-1,ny-1)": the grid's origin and spacing, its size, the planar
++    // heights where the bend starts and reaches full strength, and the rises (mm, never negative), row by row in y.
++    // Returns nullptr and sets ``error`` for anything else.
++    static std::unique_ptr<ZWarp> parse(const std::string &text, std::string &error);
++
++    // Layer height (for the flow of the thicker bent layers) and the printer's height limit.
++    void set_limits(double layer_height, double printable_height) { m_layer_height = layer_height; m_max_z = printable_height; }
++
++    double max_rise() const { return m_max_rise; }
++    double ramp_height() const { return m_z1 - m_z0; }
++    double weight(double z) const;
++    double rise(double x, double y) const;
++
++    // Bend one chunk of whole G-code lines (relative extrusion). Keeps the planar position between calls.
++    std::string process(const std::string &gcode);
++
++private:
++    void process_line(const char *begin, const char *end, std::string &out);
++
++    double              m_x0 { 0 }, m_y0 { 0 }, m_step { 1 }, m_z0 { 0 }, m_z1 { 1 };
++    int                 m_nx { 0 }, m_ny { 0 };
++    std::vector<double> m_values;
++    double              m_max_rise { 0 };
++    double              m_layer_height { 0.2 };
++    double              m_max_z { 0 };
++    // The planar position, as the G-code before bending describes it.
++    double              m_x { 0 }, m_y { 0 }, m_z { 0 };
++    bool                m_has_x { false }, m_has_y { false }, m_has_z { false };
++    bool                m_relative { false };
++};
++
++} // namespace Slic3r
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index d6a55818..2e90afc5 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1008,6 +1008,7 @@ static std::vector<std::string> s_Preset_print_options{
+     "wall_loops",
+     "alternate_extra_wall",
+     "brick_layers",
++    "z_warp_field",
+     "slice_closing_radius",
+     "spiral_mode",
+     "spiral_mode_smooth",
+diff --git a/src/libslic3r/Print.cpp b/src/libslic3r/Print.cpp
+index 09589930..035e5daa 100644
+--- a/src/libslic3r/Print.cpp
++++ b/src/libslic3r/Print.cpp
+@@ -1,6 +1,7 @@
+ #include "Config.hpp"
+ #include "Exception.hpp"
+ #include "Print.hpp"
++#include "GCode/ZWarp.hpp"
+ #include "BoundingBox.hpp"
+ #include "Brim.hpp"
+ #include "ClipperUtils.hpp"
+@@ -1346,6 +1347,35 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons*
+                 return {L("Brick layers need the classic wall generator."), object, "wall_generator"};
+         }
+ 
++    if (!m_config.z_warp_field.value.empty()) {
++        // Curved layers (experimental): one flat-sliced part, bent back in the G-code.
++        auto refuse = [](const std::string &why) { return StringObjectException{L("Curved layers: ") + why, nullptr, "z_warp_field"}; };
++        std::string error;
++        const std::unique_ptr<ZWarp> warp = ZWarp::parse(m_config.z_warp_field.value, error);
++        if (!warp)
++            return refuse(error);
++        if (m_objects.size() != 1 || m_objects.front()->instances().size() != 1)
++            return refuse(L("the plate must hold exactly one object."));
++        if (extruders.size() > 1)
++            return refuse(L("only a single filament is supported."));
++        if (m_config.spiral_mode || m_config.print_sequence == PrintSequence::ByObject)
++            return refuse(L("spiral vase and by-object printing are not supported."));
++        if (m_config.enable_arc_fitting)
++            return refuse(L("arc fitting must be off."));
++        if (!m_config.use_relative_e_distances)
++            return refuse(L("relative extruder distances are needed."));
++        const PrintObjectConfig &object = m_objects.front()->config();
++        if (object.enable_support || object.raft_layers > 0)
++            return refuse(L("supports and rafts are not supported."));
++        for (size_t i = 0; i < m_objects.front()->num_printing_regions(); ++i) {
++            const PrintRegionConfig &region = m_objects.front()->printing_region(i).config();
++            if (region.zaa_enabled || region.brick_layers)
++                return refuse(L("it cannot be combined with Z contouring or brick layers."));
++        }
++        if (warp->max_rise() > 0.5 * warp->ramp_height() + 1e-3)
++            return refuse(L("the part's flat base must be at least twice as tall as the relief on it."));
++    }
++
+     if (m_config.spiral_mode) {
+         size_t total_copies_count = 0;
+         for (const PrintObject* object : m_objects)
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index e6c41087..45172a43 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -5075,6 +5075,13 @@ void PrintConfigDef::init_fff_params()
+     def->mode = comAdvanced;
+     def->set_default_value(new ConfigOptionBool(false));
+ 
++    def = this->add("z_warp_field", coString);
++    def->label = L("Curved layer height field");
++    def->tooltip = L("Set by the application, not by hand: the height field that bends the sliced layers back onto a part "
++                     "whose curved top was flattened before slicing. Empty: flat layers.");
++    def->mode = comDevelop;
++    def->set_default_value(new ConfigOptionString(""));
++
+     def = this->add("post_process", coStrings);
+     def->label = L("Post-processing Scripts");
+     def->tooltip = L("If you want to process the output G-code through custom scripts, "
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index 5e7642b1..ca45720b 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1481,6 +1481,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
+     PrintConfig,
+     (MachineEnvelopeConfig, GCodeConfig),
+ 
++    ((ConfigOptionString,             z_warp_field))
+     //BBS
+     ((ConfigOptionInts,               additional_cooling_fan_speed))
+     ((ConfigOptionInts,               close_additional_fan_first_x_layers))
