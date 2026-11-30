@@ -85,6 +85,7 @@ _SCHEMA = {
     "curr_bed_type": _e("enum", "Bed type", "Cool Plate", category="Others", preset="none",
                         enum=["Cool Plate", "Engineering Plate", "High Temp Plate", "Textured PEI Plate",
                               "Textured Cool Plate", "Supertack Plate"]),
+    "filament_ids": _e("strings", "Filament ids", "", category="Others", preset="none"),
     "wipe_tower_x": _e("floats", "Prime tower X", "165", category="Multimaterial", preset="none",
                        per_extruder=True, sidetext="mm"),
     "wipe_tower_y": _e("floats", "Prime tower Y", "250", category="Multimaterial", preset="none",

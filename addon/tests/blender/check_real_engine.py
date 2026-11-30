@@ -392,6 +392,7 @@ class RealEngineTests(unittest.TestCase):
                 self.assertEqual(changed, {}, f"{name} / {process.name}")
                 self.assertEqual(sent["extruder_clearance_radius"], {"P2S": "72", "A1": "73"}[name.split()[2]])
                 self.assertEqual(sent["curr_bed_type"], "Textured PEI Plate")
+                self.assertRegex(sent["filament_ids"], r"^GF")
             self.sw.process_id = next(p.id for p in processes if p.name.startswith("0.20mm Standard"))
             wanted = self.lib.resolve("process", self.sw.process_id).config["outer_wall_speed"][0]
             request = slice_inputs.build_request(bpy.context)

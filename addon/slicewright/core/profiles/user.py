@@ -227,11 +227,13 @@ def resolve_user_preset(resolver: Resolver, kind: str, store: UserStore, name: s
         base = resolver.resolve(kind, pid)
         config, chain, includes = dict(base.config), list(base.chain), list(base.includes)
         warnings = base.warnings + warnings
+        filament_id = base.filament_id
     else:
         config, chain, includes = dict(resolver._defaults[kind]), [], []
+        filament_id = ""
     config.update(own_keys(data))
     return ResolvedPreset(store.id_of(name), kind, name, config, [store.id_of(name)] + chain,
-                          includes, warnings)
+                          includes, warnings, str(data.get("filament_id") or filament_id))
 
 
 # -- embedding in the .blend -------------------------------------------------------------------

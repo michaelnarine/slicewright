@@ -244,3 +244,12 @@ def test_an_old_key_name_is_renamed_and_the_current_name_wins_in_one_file():
     assert own_keys({old: "68"}) == {new: "68"}
     assert own_keys({old: "68", new: "72"}) == {new: "72"}
     assert own_keys({new: "72", old: "68"}) == {new: "72"}
+
+
+def test_a_filament_id_is_kept_beside_the_settings_and_the_nearest_one_wins(tmp_path):
+    r = make(tmp_path, {"V/filament/base.json": preset("filament", "base", instantiation=False, filament_id="GF00"),
+                        "V/filament/child.json": preset("filament", "child", inherits="base"),
+                        "V/filament/own.json": preset("filament", "own", inherits="base", filament_id="GF01")})
+    assert r.resolve("filament", "sys:V/child").filament_id == "GF00"
+    assert r.resolve("filament", "sys:V/own").filament_id == "GF01"
+    assert "filament_id" not in r.resolve("filament", "sys:V/own").config

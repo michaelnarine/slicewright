@@ -140,6 +140,7 @@ def test_skin_travels_are_short_hops_or_go_over_the_top_and_the_end_gcode_clears
     heights = [float(z) for line in lines[end:] for z in re.findall(r"^G[0123] .*?Z([\d.]+)", line.strip())]
     assert heights and min(heights) >= R + 0.35, heights[:6]
     text = "\n".join(lines)
+    assert f"; max_z_height: {R:.2f}" in text                    # the skin's top, not the flat layers'
     assert f"; total layer number: {len(result.layers['z'])}" in text
     assert "z_skin_paths" not in text
 

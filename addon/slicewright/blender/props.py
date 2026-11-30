@@ -37,6 +37,14 @@ def _mode_changed(self, context):
     mode.mode_changed(self)
 
 
+def _get_ams_number(slot) -> int:
+    return slot.ams_slot + 1
+
+
+def _set_ams_number(slot, value: int) -> None:
+    slot.ams_slot = value - 1
+
+
 class SLICEWRIGHT_PG_FilamentSlot(bpy.types.PropertyGroup):
     """One filament slot; the order in ``Scene.slicewright.filaments`` gives filament 1..N."""
     preset_id: StringProperty(
@@ -48,6 +56,10 @@ class SLICEWRIGHT_PG_FilamentSlot(bpy.types.PropertyGroup):
                                update=staleness.inputs_changed)
     ams_slot: IntProperty(name="AMS slot", default=-1, min=-1, max=15, update=staleness.inputs_changed,
                           description="Multi-material unit slot; -1 chooses automatically")
+    ams_slot_number: IntProperty(                  # the same, as the unit numbers its slots
+        name="AMS slot", min=0, max=16, options={"SKIP_SAVE"}, get=_get_ams_number, set=_set_ams_number,
+        description="The AMS slot this filament is in: 1 to 4 on the first AMS, 5 to 8 on the second, and so on. "
+                    "0 takes the filament's own number")
 
 
 class SLICEWRIGHT_PG_Scene(bpy.types.PropertyGroup):

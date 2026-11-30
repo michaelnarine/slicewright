@@ -41,6 +41,7 @@ class ResolvedPreset:
     chain: list[str]                # ids of the preset and its ancestors, nearest first
     includes: list[str] = field(default_factory=list)       # names of the includes that were applied
     warnings: list[str] = field(default_factory=list)
+    filament_id: str = ""           # a system filament's maker id (an identity key: the nearest one in the chain)
 
 
 def normalise_value(value: Any) -> Any:
@@ -107,6 +108,7 @@ class Resolver:
         config: dict[str, Any] = dict(self._defaults[entry.kind])            # 1. defaults
         applied: list[str] = []
         warnings: list[str] = []
+        filament_id = ""
         for link in reversed(chain):                                         # 2. root ancestor first
             data = self.source.read_json(link.path)
             for name in as_list(data.get("include")):                        # 3. includes in order
@@ -115,8 +117,9 @@ class Resolver:
                     config.update(keys)
                     applied.append(name)
             config.update(own_keys(data))                                    # 4. own keys
+            filament_id = str(data.get("filament_id") or filament_id)
         return ResolvedPreset(entry.id, entry.kind, entry.name, config,
-                              [e.id for e in chain], applied, warnings)
+                              [e.id for e in chain], applied, warnings, filament_id)
 
     def _include_keys(self, owner: Entry, name: str, warnings: list[str], depth: int,
                       seen: set[str]) -> dict[str, Any] | None:

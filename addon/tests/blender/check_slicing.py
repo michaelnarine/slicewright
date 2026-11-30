@@ -118,6 +118,10 @@ class SlicingTests(unittest.TestCase):
         self.assertEqual(slice_inputs.build_request(bpy.context).project["curr_bed_type"], "Cool Plate")
         self.assertIs(staleness.check_now(self.scene), True)
 
+    def test_a_slot_without_a_library_preset_sends_no_filament_id(self):
+        from slicewright.blender import slice_inputs
+        self.assertNotIn("filament_ids", slice_inputs.build_request(bpy.context).project)
+
     # -- cancelling ---------------------------------------------------------------------------------------
 
     def test_cancel_mid_run_ends_cancelled_without_a_preview(self):

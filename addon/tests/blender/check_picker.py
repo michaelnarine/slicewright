@@ -232,6 +232,12 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(names(s.preset_id for s in pg.filaments), ["Generic PETG", "Acme PLA Pro"])
         self.assertEqual([round(c, 3) for c in pg.filaments[0].color], [0.1, 0.2, 0.3])   # the first slot is untouched
         self.assertEqual(pg.filaments[0].ams_slot, 3)
+        self.assertEqual(pg.filaments[0].ams_slot_number, 4)                       # as the unit numbers it
+        pg.filaments[0].ams_slot_number = 2
+        self.assertEqual(pg.filaments[0].ams_slot, 1)
+        pg.filaments[0].ams_slot_number = 0
+        self.assertEqual(pg.filaments[0].ams_slot, -1)                             # automatic
+        pg.filaments[0].ams_slot = 3
         self.assertEqual(picker.missing_default_materials(pg), [])
         self.assertEqual(picker.add_default_materials(pg), 0)                            # idempotent
         with self.assertRaises(RuntimeError):                                              # poll: nothing left to add

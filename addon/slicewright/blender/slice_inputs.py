@@ -98,12 +98,26 @@ def preset_keys(pg, printer: dict, process: dict, filaments: list[dict]) -> froz
 FLUSH_PER_FILAMENT_MM3 = 140.0      # Orca's default per-filament flush volume (a pair costs the sum: 280)
 
 
+def filament_ids(pg) -> list[str]:
+    """The maker's id of each slot's filament preset (``GFA00``), empty where there is none. The printer reads it from
+    the ``.gcode.3mf`` to know what is loaded; it is not a setting, so ``compose_config`` does not take it from a preset."""
+    lib = library.get()
+    out = []
+    for slot in pg.filaments:
+        resolved = lib.resolve("filament", slot.preset_id) if lib is not None and slot.preset_id else None
+        out.append(resolved.filament_id if resolved is not None else "")
+    return out
+
+
 def project_overrides(pg, printer: dict, filaments: list[dict]) -> dict:
     """The project config on top of the presets (04 section 6.1: ``project`` is applied last, verbatim): the fitted
-    build plate, and what a multi-filament slice needs. Orca sizes ``flush_volumes_matrix`` to ``nozzles * n * n`` for ``n`` filaments in the GUI
+    build plate, the filaments' ids, and what a multi-filament slice needs. Orca sizes ``flush_volumes_matrix`` to ``nozzles * n * n`` for ``n`` filaments in the GUI
     (``PresetBundle::update_multi_material_filament_presets``) and the slice fails ("Flush volumes matrix do not match
     to the correct size!") without it, so it is built here with Orca's defaults."""
     out = {bed_type.KEY: bed_type.engine_value(pg.bed_type)}
+    ids = filament_ids(pg)
+    if any(ids):
+        out["filament_ids"] = ids
     n = len(filaments)
     if n < 2:
         return out

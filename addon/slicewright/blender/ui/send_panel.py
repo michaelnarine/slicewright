@@ -47,6 +47,9 @@ def draw_send(layout, context) -> None:
         col.prop(send, "start_print")
         if record.kind == core_printers.BAMBU_LAN and send.start_print:
             col.prop(send, "bambu_use_ams")
+            if send.bambu_use_ams:
+                for number, slot in enumerate(getattr(scene, PACKAGE_ID).filaments, 1):
+                    col.prop(slot, "ams_slot_number", text=f"Filament {number}: AMS slot")
             col.prop(send, "bambu_bed_leveling")
     elif send.printer.strip():
         layout.label(text="No printer with that name", icon="ERROR")

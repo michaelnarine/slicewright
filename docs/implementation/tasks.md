@@ -92,7 +92,7 @@ What this task adds:
 
 ### First P2S print test (2026-11-30)
 
-Preparing it found and fixed three faults that affected every Bambu slice made through the add-on: no build plate was sent (engine default smooth Cool Plate: 35 °C bed, wrong Z trim; now "Build plate", Textured PEI by default), per-nozzle speed and acceleration lists fell back to engine defaults, and text settings lost their escapes and final newlines. Still open: `filament_ids` is empty in the G-code and `.gcode.3mf` (the preset's `filament_id`, e.g. `GFA00`, is dropped); presets are named by their `sys:` id in the G-code header instead of the preset name; there is no UI for a filament slot's AMS tray (`ams_slot`; automatic takes tray = slot number); start-print on a real P2S is unverified.
+Preparing it found and fixed three faults that affected every Bambu slice made through the add-on: no build plate was sent (engine default smooth Cool Plate: 35 °C bed, wrong Z trim; now "Build plate", Textured PEI by default), per-nozzle speed and acceleration lists fell back to engine defaults, and text settings lost their escapes and final newlines. Fixed since: `filament_ids` (was empty) and a UI for a filament's AMS slot. The G-code header and `max_print_z` now give the real top of curved and skinned parts (engine patch 0020). Still open: presets are named by their `sys:` id in the G-code header instead of the preset name; start-print on a real P2S is unverified.
 
 ### Non-planar top skin prototype (2026-11-30)
 
