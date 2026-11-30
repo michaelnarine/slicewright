@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import fake_engine as sc
-from slicewright.core import issues
+from slicewright.core import issues, messages
 from slicewright.core import settings_layout as sl
 
 
@@ -36,6 +36,15 @@ def test_the_same_object_problem_from_the_check_and_the_engine_is_one_issue_and_
 def test_merge_ignores_none_lists_and_unknown_levels_sort_last():
     odd = issue("fatal", "z")
     assert issues.merge(None, [odd], [issue("info", "i")]) == [issue("info", "i"), odd]
+
+
+def test_the_warm_bed_notice_is_a_warning_in_plain_words():
+    raw = {"level": "error", "code": "gcode_processor", "message": "bed_temperature_too_high_than_filament 0",
+           "opt_key": None, "object_name": None}
+    (shown,) = issues.merge([raw])
+    assert shown["level"] == "warning" and "softening point" in messages.plain(shown)
+    other = {**raw, "message": "something_else 0"}
+    assert issues.merge([other])[0]["level"] == "error"
 
 
 def test_counts_and_the_summary_text():

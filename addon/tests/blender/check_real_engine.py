@@ -362,6 +362,42 @@ class RealEngineTests(unittest.TestCase):
         self.pump()
         self.assertEqual(len(self.runtime.get(self.scene).layers["z"]), 50)      # 10 mm: the second plate
 
+    # -- the presets reach the engine unchanged ------------------------------------------------------------
+
+    def test_a_slice_uses_exactly_the_presets_values_on_the_owners_printers(self):
+        """The edit buffers must not change a preset on its way to the engine: for every process preset of the P2S and
+        the A1 mini, the config the add-on composes equals the one composed straight from the resolved presets. (It did
+        not: per-nozzle speed lists fell back to engine defaults, so a P2S printed walls at 60 instead of 200 mm/s.)"""
+        from slicewright.blender import slice_inputs
+        from slicewright.core.profiles.resolve import Resolver
+        from slicewright.engine import jobs
+        sc = self.registry.state.status.module
+        files_only = Resolver(self.lib.index, self.lib.source, {})            # no defaults: the engine fills them
+        for name in ("Bambu Lab P2S 0.4 nozzle", "Bambu Lab A1 mini 0.4 nozzle"):
+            printer = next(e for e in self.lib.printers() if e.name == name)
+            self.picker.select_printer(self.sw, printer)
+            processes = self.lib.compat.compatible_processes(self.lib.subject("machine", printer.id))
+            self.assertGreater(len(processes), 3)
+            for process in processes:
+                self.sw.process_id = process.id
+                request = slice_inputs.build_request(bpy.context)
+                sent = jobs.normalized_config(sc, request.printer, request.process, request.filaments, request.project)
+                presets = [{**files_only.resolve(kind, preset_id).config, "name": preset_id} for kind, preset_id in (
+                    ("machine", printer.id), ("process", process.id), ("filament", self.sw.filaments[0].preset_id))]
+                presets[2]["filament_colour"] = [slice_inputs.slot_colour(self.sw.filaments[0])]
+                straight = jobs.normalized_config(sc, presets[0], presets[1], [presets[2]], request.project)
+                self.assertIsNotNone(sent)
+                changed = {k: (straight.get(k, "")[:60], sent.get(k, "")[:60])
+                           for k in set(sent) | set(straight) if sent.get(k) != straight.get(k)}
+                self.assertEqual(changed, {}, f"{name} / {process.name}")
+                self.assertEqual(sent["extruder_clearance_radius"], {"P2S": "72", "A1": "73"}[name.split()[2]])
+                self.assertEqual(sent["curr_bed_type"], "Textured PEI Plate")
+            self.sw.process_id = next(p.id for p in processes if p.name.startswith("0.20mm Standard"))
+            wanted = self.lib.resolve("process", self.sw.process_id).config["outer_wall_speed"][0]
+            request = slice_inputs.build_request(bpy.context)
+            self.assertEqual(request.process["outer_wall_speed"], wanted)
+            self.assertGreater(float(wanted), 100)
+
     # -- thumbnails and the Issues list -------------------------------------------------------------------
 
     def test_background_mode_skips_the_thumbnails_with_an_info_issue(self):
@@ -384,7 +420,8 @@ class RealEngineTests(unittest.TestCase):
         self.assertEqual(summary[0]["message"], f"{len(keys)} profile settings ignored")
         schema = self.registry.state.status.module.config_schema()
         self.assertFalse([k for k in keys if k in schema])                       # genuinely unknown to the engine
-        self.assertFalse([i for i in rows if i["level"] == "warning"], rows)    # nothing else to warn about
+        self.assertFalse([i for i in rows if i["level"] == "warning" and i["code"] != "gcode_processor"], rows)
+        # (the gcode_processor row is the warm-bed notice: PLA on the textured plate)
         wm = bpy.context.window_manager                       # quiet: not in the list's mirror, its keys in their own
         self.assertEqual([i for i in wm.slicewright_issues if i.code == "preset_keys_unknown"], [])
         self.assertEqual([k.name for k in wm.slicewright_ignored_keys], keys)

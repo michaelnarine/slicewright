@@ -20,12 +20,14 @@ draws per-element widgets. No ``bpy`` here.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from . import descriptions
 
 BOOL, INT, FLOAT, PERCENT, ENUM, STRING = "bool", "int", "float", "percent", "enum", "string"
+SCALAR_TYPES = ("bool", "int", "float", "percent", "floatOrPercent", "enum")
 UNBOUNDED = 1.0e9          # Blender needs finite hard limits for the schema's "no limit"
 
 
@@ -91,7 +93,10 @@ def format_value(spec: Spec, value: Any) -> str:
 
 
 def parse_value(spec: Spec, text: str) -> Any:
-    """FlatConfig text as a property value. Raises ``ValueError`` if it does not fit the type."""
+    """FlatConfig text as a property value. Raises ``ValueError`` if it does not fit the type. Text values are kept
+    as they are: the final newline of a G-code script is part of it."""
+    if spec.kind == STRING:
+        return str(text)
     text = str(text).strip()
     if spec.kind == BOOL:
         if text.lower() in ("1", "true"):
@@ -113,19 +118,46 @@ def parse_value(spec: Spec, text: str) -> Any:
 
 def flatten(schema_type: str, value: Any) -> str:
     """A PresetDict value (``str`` or ``list[str]``) as FlatConfig text: vectors are joined the way
-    Orca serialises them (``;`` with quotes for strings, ``,`` otherwise)."""
+    Orca serialises them (``;`` with quoted, escaped elements for strings, ``,`` otherwise). A list given for a
+    single-value option (Bambu's process presets hold one value per nozzle variant, standard first) is its first
+    element, which is what the engine reads from such a list."""
     if isinstance(value, list):
+        if schema_type in SCALAR_TYPES:
+            return value[0] if value else ""
         if schema_type == "strings":
-            return ";".join(f'"{e}"' for e in value)
+            return ";".join(f'"{_escape(e)}"' for e in value)
         return ",".join(value)
     return str(value)
 
 
+def _escape(text: str) -> str:
+    for plain, escaped in (("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n"), ("\r", "\\r")):
+        text = text.replace(plain, escaped)
+    return text
+
+
+# one element of a serialised string vector: quoted (backslash escapes) or bare, then ";" or the end
+_ELEMENT = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"\s*|([^;]*))(;|$)', re.DOTALL)
+_ESCAPED = re.compile(r"\\(.)", re.DOTALL)
+
+
 def split_vector(schema_type: str, text: str) -> list[str]:
-    """The elements of a serialised vector (for per-element sub-UIs)."""
+    """The elements of a serialised vector (for per-element sub-UIs and preset dicts)."""
     text = text.strip()
     if not text:
         return []
-    if schema_type == "strings":
-        return [p.strip().strip('"') for p in text.split(";")]
-    return [p.strip() for p in text.split(",")]
+    if schema_type != "strings":
+        return [p.strip() for p in text.split(",")]
+    out, at = [], 0
+    while True:
+        found = _ELEMENT.match(text, at)
+        if found is None:                                   # not a serialised vector (hand-typed): one element
+            return [text]
+        quoted, bare, separator = found.groups()
+        if quoted is None:
+            out.append(bare.strip())
+        else:
+            out.append(_ESCAPED.sub(lambda m: {"n": "\n", "r": "\r"}.get(m.group(1), m.group(1)), quoted))
+        if not separator:
+            return out
+        at = found.end()

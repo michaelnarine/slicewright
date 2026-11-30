@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from .issues import BED_ADVISORY
+
 _QUOTED = re.compile(r"^Object '(?P<name>.+?)' ")
 _SUBJECT = re.compile(r"^(?P<name>.+?) (?:is outside|overlaps|is taller|goes below)\b")
 
@@ -28,6 +30,9 @@ def plain(issue: dict) -> str:
     """The sentence the panel shows for ``issue``."""
     code, message = issue.get("code"), str(issue.get("message") or "")
     name = object_of(issue)
+    if code == "gcode_processor" and message.startswith(BED_ADVISORY):
+        return ("The bed is warmer than this filament's softening point. In an enclosed printer, open the door or "
+                "take the lid off.")
     if code == "object_outside_bed" and name:
         if "exclude area" in message and "printable_area minus" not in message:
             return f"{name} overlaps a no-print zone of the bed"

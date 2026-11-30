@@ -90,6 +90,10 @@ What this task adds:
 - **Constraints to keep:** Bambu LAN Developer Mode only (no cloud API, no key extraction, no client spoofing, never the Bambu networking plugin); no outbound traffic while the online gate is off; secrets stay in the keychain; nothing scans networks the user did not select.
 - **Needs hardware to verify:** the owner's Bambu P2S and Bambu A1 mini (see below). Broker research (`research/lan-and-brick/bambu-lan-mode-p2s-a1mini.md`, community sources, unverified against firmware): enable Settings > LAN Only, then Developer Mode, on the printer screen; MQTT 8883 as `bblp` with the access code, topics `device/<serial>/report` and `/request`; FTPS 990; certificates are self-signed (keep TOFU pinning); Bambu's January 2025 authorization firmware may block third-party control unless Developer Mode is on; the P2S manual documents Developer Mode; a `.gcode.3mf` can upload but fail to start depending on model and firmware, so the hardware test must cover start-print on both printers.
 
+### First P2S print test (2026-11-30)
+
+Preparing it found and fixed three faults that affected every Bambu slice made through the add-on: no build plate was sent (engine default smooth Cool Plate: 35 °C bed, wrong Z trim; now "Build plate", Textured PEI by default), per-nozzle speed and acceleration lists fell back to engine defaults, and text settings lost their escapes and final newlines. Still open: `filament_ids` is empty in the G-code and `.gcode.3mf` (the preset's `filament_id`, e.g. `GFA00`, is dropped); presets are named by their `sys:` id in the G-code header instead of the preset name; there is no UI for a filament slot's AMS tray (`ams_slot`; automatic takes tray = slot number); start-print on a real P2S is unverified.
+
 ### Non-planar slicing: order of work and purpose
 
 Decided 2026-11-24. Printers: **Bambu P2S** and **Bambu A1 mini**. Research and Stage 0 results are in `BlenderSlicer-local/research/non-planar/`.

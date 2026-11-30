@@ -27,6 +27,9 @@ IDENTITY_KEYS = frozenset({
 # The schema's ``preset`` field for each preset kind (04 section 6.4).
 SCHEMA_PRESET = {"machine": "printer", "process": "process", "filament": "filament"}
 MAX_INCLUDE_DEPTH = 8
+# Old names preset files still use. Renamed while resolving: left alone, a parent's old name would reach the engine
+# beside the current name (a child's value, or the schema default), and which of the two wins would depend on order.
+RENAMED_KEYS = {"extruder_clearance_max_radius": "extruder_clearance_radius"}
 
 
 @dataclass
@@ -52,11 +55,12 @@ def normalise_value(value: Any) -> Any:
 
 
 def own_keys(data: dict[str, Any]) -> dict[str, Any]:
-    """The config keys written in a preset file: everything except identity keys."""
+    """The config keys written in a preset file, under their current names: everything except identity keys."""
     out = {}
     for key, value in data.items():
-        if key in IDENTITY_KEYS:
+        if key in IDENTITY_KEYS or RENAMED_KEYS.get(key) in data:
             continue
+        key = RENAMED_KEYS.get(key, key)
         norm = normalise_value(value)
         if norm is not None:
             out[key] = norm

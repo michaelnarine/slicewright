@@ -23,6 +23,17 @@ SLICE, CHECK = "slice", "check"
 SOURCE_ORDER = (SLICE, CHECK)           # on a duplicate the earlier source's wording wins (the engine's own)
 
 
+BED_ADVISORY = "bed_temperature_too_high_than_filament"       # the start of the engine's message
+
+
+def advisory(issue: dict) -> dict:
+    """Orca ranks its warm-bed notice (any PLA on a textured plate) as an error, though the slice is complete and
+    printable: show it as a warning."""
+    if issue.get("code") == "gcode_processor" and str(issue.get("message", "")).startswith(BED_ADVISORY):
+        return {**issue, "level": "warning"}
+    return issue
+
+
 def merge(*lists: Iterable[dict] | None) -> list[dict]:
     """Merge Issue lists: the first of two issues about the same thing wins; errors, then warnings, then info,
     each level keeping its input order. Object-level codes match on ``(code, object_name)``, others on the
@@ -30,7 +41,7 @@ def merge(*lists: Iterable[dict] | None) -> list[dict]:
     seen: set = set()
     merged: list[dict] = []
     for issues in lists:
-        for i in issues or ():
+        for i in map(advisory, issues or ()):
             if i.get("code") in _PER_OBJECT_CODES:
                 k: tuple = (i["code"], i.get("object_name"))
             else:

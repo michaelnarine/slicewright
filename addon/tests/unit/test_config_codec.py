@@ -88,6 +88,27 @@ def test_flatten_joins_vectors_the_way_orca_serialises_them():
     assert fake_engine.normalize_config(flat)["errors"] == {}
 
 
+def test_a_list_for_a_single_value_option_is_its_first_element():
+    assert cc.flatten("float", ["200", "500"]) == "200"
+    assert cc.flatten("bool", ["1", "1"]) == "1"
+    assert cc.flatten("floatOrPercent", ["50%", "60%"]) == "50%"
+    assert cc.flatten("float", []) == ""
+
+
+def test_string_vectors_keep_quotes_newlines_and_semicolons():
+    elements = ['; start\nG28 ; home\n', 'say "hi"', "a\\nb", ""]
+    text = cc.flatten("strings", elements)
+    assert "\n" not in text                                  # serialised: newlines are escaped
+    assert cc.split_vector("strings", text) == elements
+    assert cc.split_vector("strings", '"0,0,0\\n0,0,0"') == ["0,0,0\n0,0,0"]
+    assert cc.split_vector("strings", '0,0;"\\n0.2,0.4"') == ["0,0", "\n0.2,0.4"]
+
+
+def test_text_values_are_kept_as_they_are():
+    spec = cc.spec_for("machine_end_gcode", {"type": "string", "default": ""})
+    assert cc.parse_value(spec, "M400\nM18\n") == "M400\nM18\n"
+
+
 def test_split_vector():
     assert cc.split_vector("floats", "0.4, 0.6") == ["0.4", "0.6"]
     assert cc.split_vector("strings", '"PLA";"PETG"') == ["PLA", "PETG"]

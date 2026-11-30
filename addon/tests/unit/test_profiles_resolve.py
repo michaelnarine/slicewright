@@ -6,7 +6,7 @@ import fake_engine
 import pytest
 from profile_helpers import build, fixture_index, fixture_source, make_archive, preset
 
-from slicewright.core.profiles.resolve import Resolver, normalise_value
+from slicewright.core.profiles.resolve import Resolver, normalise_value, own_keys
 from slicewright.core.profiles.source import ProfileError, ProfileSource
 
 SCHEMA = fake_engine.config_schema()
@@ -237,3 +237,10 @@ def test_renamed_presets_are_found_through_renamed_from(tmp_path):
     assert index.get_or_renamed("process", "sys:V/new").name == "new"
     assert index.get_or_renamed("process", "sys:V/none") is None
     assert index.get_or_renamed("process", "user:mine") is None
+
+
+def test_an_old_key_name_is_renamed_and_the_current_name_wins_in_one_file():
+    old, new = "extruder_clearance_max_radius", "extruder_clearance_radius"
+    assert own_keys({old: "68"}) == {new: "68"}
+    assert own_keys({old: "68", new: "72"}) == {new: "72"}
+    assert own_keys({new: "72", old: "68"}) == {new: "72"}
