@@ -49,12 +49,17 @@ def draw_legend(layout, rt, p) -> None:
     narrow = choice.available_chars() < 48          # the sidebar: the filament length would be cut off
     for r in legend.legend_rows(stats, role_ids):
         row = col.row(align=True)
-        sub = row.split(factor=0.55, align=True)
-        sub.prop(p, "role_mask", index=r.role_id, text=r.label, icon_value=chips.chip(r.color))
-        right = sub.row(align=True)
+        name = row.row(align=True)          # no fixed split: each side takes what its own text needs
+        name.alignment = "LEFT"
+        # The chip sits on the panel, beside a checkbox: as a button's icon it vanished into the blue "on" state
+        # for blue features (bridges).
+        name.label(text="", icon_value=chips.chip(r.color))
+        name.prop(p, "role_mask", index=r.role_id, text=r.label)
+        right = row.row(align=True)
         right.alignment = "RIGHT"
-        right.label(text=f"{legend.format_duration(r.time_s)}  {r.percent:.0f}%"
-                    + ("" if narrow else f"  {r.filament_m:.2f} m"))
+        gap = " " if narrow else "  "
+        right.label(text=f"{legend.format_duration(r.time_s)}{gap}{r.percent:.0f}%"
+                    + ("" if narrow else f"{gap}{r.filament_m:.2f} m"))
 
 
 def draw_summary(layout, rt) -> None:
