@@ -76,6 +76,12 @@ class SLICEWRIGHT_PT_plate(bpy.types.Panel):
             draw_wrapped(col, f"Curved layers on slopes up to {limit:.1f} degrees, from a nozzle height of {nozzle:g} mm "
                               f"and an assumed print head. Measure the head before printing. Not print tested.",
                          "INFO", indent=2)
+            layout.prop(props, "skin_ironing")
+            if props.skin_ironing:
+                layout.prop(props, "skin_iron_transition")
+                col = layout.box().column(align=True)
+                draw_wrapped(col, "Flow, spacing and speed come from the process settings (Quality, Ironing). The "
+                                  "nozzle's flat tip is assumed to be 1 mm across.", "INFO", indent=2)
 
 
 classes = (SLICEWRIGHT_PT_plate,)

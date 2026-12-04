@@ -15,9 +15,9 @@ PROCESS = {"layer_height": "0.2", "initial_layer_print_height": "0.2", "top_surf
 H, R = 0.2, 25.0
 
 
-def plan(mesh, layers=3, printer=P2S):
+def plan(mesh, layers=3, printer=P2S, **kw):
     limit, nozzle = skin.slope_limit(printer)
-    return skin.plan_surface(*mesh, limit=limit, nozzle=nozzle, reach=72.0, first_layer=H, layer=H, layers=layers)
+    return skin.plan_surface(*mesh, limit=limit, nozzle=nozzle, reach=72.0, first_layer=H, layer=H, layers=layers, **kw)
 
 
 @pytest.fixture(scope="module")
@@ -105,3 +105,120 @@ def test_a_line_width_in_percent_is_of_the_nozzle():
     assert skin.line_width({"top_surface_line_width": "105%"}, 0.4) == pytest.approx(0.42)
     assert skin.line_width({"top_surface_line_width": "0", "line_width": "0.5"}, 0.4) == 0.5
     assert skin.line_width({}, 0.6) == pytest.approx(0.63)
+
+
+def ironing(surface, flow=10.0, spacing=0.15):
+    return skin.ironing_passes(surface, first_layer=H, layer=H, limit=skin.slope_limit(P2S)[0],
+                               settings=skin.Ironing(flow, spacing))
+
+
+def test_ironing_covers_the_skin_in_lines_across_its_outermost_ones(dome):
+    _, surface = dome
+    lines = ironing(surface)
+    covered = sum(float(np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1).sum()) for p in lines) * 0.15
+    assert covered == pytest.approx(surface.area, rel=0.1)
+    for p in lines:
+        step = p[-1, :2] - p[0, :2]
+        assert abs(step[0] + step[1]) < 1e-6                     # -45 degrees; the outermost skin lines are at +45
+        assert np.allclose(p[:, 3], H * 0.10)
+    ends = [np.linalg.norm(b[0, :2] - a[-1, :2]) for a, b in zip(lines, lines[1:])]
+    assert np.median(ends) < 0.5                                  # back and forth, so most hops are short
+
+
+def test_the_nozzles_flat_stays_on_top_of_a_slope(dome):
+    """The tip is held where the flat's highest point touches: never below the dome under the flat, and within the
+    tolerance of the straight pieces between the kept points."""
+    _, surface = dome
+    for line in ironing(surface):
+        t = np.linspace(0, 1, 5)[:, None, None]
+        samples = (line[:-1][None] + t * (line[1:] - line[:-1])[None]).reshape(-1, 4)
+        d = np.hypot(samples[:, 0] - 100, samples[:, 1] - 100)
+        here = np.sqrt(R * R - d ** 2)
+        uphill = np.sqrt(R * R - np.maximum(d - skin.NOZZLE_FLAT, 0) ** 2)     # the highest dome point under the flat
+        assert (samples[:, 2] - uphill).min() > -0.5 * H - 0.02             # a flat step may show in the skin
+        highest = skin.NOZZLE_FLAT * math.tan(math.radians(skin.slope_limit(P2S)[0])) + 0.5 * H + 0.07
+        assert (samples[:, 2] - here).max() < highest
+
+
+def test_simplified_lines_stay_within_the_tolerance():
+    along = np.linspace(0, 10, 41)
+    z = np.sin(along / 3)
+    keep = skin._simplified(along, z, 0.01)
+    assert keep[0] == 0 and keep[-1] == 40 and len(keep) < 20
+    assert np.abs(np.interp(along, along[keep], z[keep]) - z).max() <= 0.01
+    assert skin._simplified(along, 2 * along, 0.001) == [0, 40]
+
+
+def test_ironing_settings_come_from_the_preset_and_the_filament_wins():
+    assert skin.ironing_settings({}, {}) == skin.Ironing(skin.IRON_FLOW, skin.IRON_SPACING)
+    process = {"ironing_flow": "15%", "ironing_spacing": "0.15"}
+    assert skin.ironing_settings(process, {}) == skin.Ironing(15.0, 0.15)
+    nil = {"filament_ironing_flow": ["nil"], "filament_ironing_spacing": ["nil"]}
+    assert skin.ironing_settings(process, nil) == skin.Ironing(15.0, 0.15)
+    own = {"filament_ironing_flow": ["8%"], "filament_ironing_spacing": ["0.2"]}
+    assert skin.ironing_settings(process, own) == skin.Ironing(8.0, 0.2)
+    with pytest.raises(skin.SkinError, match="flow above 0"):
+        skin.ironing_settings({"ironing_flow": "0%"}, {})
+    with pytest.raises(skin.SkinError, match="spacing of 0.05"):
+        skin.ironing_settings({"ironing_spacing": "0.01"}, {})
+
+
+def test_apply_with_ironing_adds_the_block_after_the_skin_layers(dome):
+    (v, t), _ = dome
+    objects = [ExtractedObject("d", "d", v, t)]
+    plain = skin.apply(P2S, PROCESS, objects, 3)
+    done = skin.apply(P2S, PROCESS, objects, 3, iron=True, filament={})
+    words, before = done.process[skin.KEY].split(), plain.process[skin.KEY].split()
+    k = words.index("I")
+    assert float(words[k + 1]) == skin.IRON_SPACING and "L" not in words[k:]
+    flush = skin.apply(P2S, PROCESS, objects, 3, iron=True, filament={}, transition=0.0).process[skin.KEY].split()
+    assert flush[:flush.index("I")] == before                    # without a transition the skin is unchanged
+    assert words[k:].count("P") > 50
+    assert "then ironed along the surface" in done.note and "(10 % flow" in done.note and "ironed" not in plain.note
+
+
+def test_too_fine_an_ironing_of_a_large_skin_says_to_widen_it(dome, monkeypatch):
+    monkeypatch.setattr(skin, "MAX_IRON_POINTS", 100)
+    with pytest.raises(skin.SkinError, match="wider ironing spacing"):
+        ironing(dome[1])
+
+
+def radii(surface, mask):
+    rows, columns = np.nonzero(mask)
+    return np.hypot(surface.x0 + columns * skin.GRID - 100, surface.y0 + rows * skin.GRID - 100)
+
+
+def test_a_transition_pulls_the_skin_back_and_leaves_the_nozzle_where_it_was_clear(dome):
+    mesh, plain = dome
+    surface = plan(mesh, transition=1.0)
+    assert np.array_equal(plain.iron, plain.region)
+    assert not (surface.iron & ~plain.region).any()                  # never beyond the area that is clear for the head
+    assert radii(surface, surface.region).max() == pytest.approx(radii(plain, plain.region).max() - 1.0, abs=0.4)
+    assert radii(surface, surface.iron).max() == pytest.approx(radii(plain, plain.region).max(), abs=0.4)
+    assert surface.depth[~surface.region].max() == 0.0               # the band is ordinary flat layers
+
+
+def test_the_ironing_crosses_from_the_skin_onto_the_flat_layers(dome):
+    mesh, _ = dome
+    surface = plan(mesh, transition=1.0)
+    ends = np.concatenate(ironing(surface))
+    reach = np.hypot(ends[:, 0] - 100, ends[:, 1] - 100).max()
+    skinned = radii(surface, surface.region).max()
+    assert reach > skinned + 0.6, (reach, skinned)
+    covered = sum(float(np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1).sum()) for p in ironing(surface)) * 0.15
+    assert covered == pytest.approx(surface.iron.sum() * skin.GRID ** 2, rel=0.1)
+
+
+def test_a_transition_wider_than_the_gentle_area_says_so(dome):
+    with pytest.raises(skin.SkinError, match="narrower"):
+        plan(dome[0], transition=20.0)
+
+
+def test_apply_leaves_a_transition_only_when_ironing(dome):
+    (v, t), _ = dome
+    objects = [ExtractedObject("d", "d", v, t)]
+    plain, ironed = (skin.apply(P2S, PROCESS, objects, 3, iron=flag, filament={}) for flag in (False, True))
+    assert plain.transition == 0.0 and ironed.transition == skin.TRANSITION and ironed.area < plain.area
+    assert "1 mm past it onto the flat layers" in ironed.note
+    none = skin.apply(P2S, PROCESS, objects, 3, iron=True, filament={}, transition=0.0)
+    assert none.area == plain.area and "past it" not in none.note

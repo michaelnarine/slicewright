@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Keep the plate's source objects out of the viewport while the Preview is shown (Preview option "Model").
+"""Keep the plate's source objects (Preview option "Model") and the scenery (cameras, lights) out of the viewport
+while the Preview is shown.
 
-The rules are in ``core/preview_model.py``: Hidden and Ghost switch off the 3D views' per-type object visibility
-filters (``show_object_viewport_mesh`` and friends) for the types the plate holds, and write nothing to any object,
-collection or view layer, so slicing, staleness, Arrange, selection and undo are unaffected. The filters are UI
+The rules are in ``core/preview_model.py``. A Preview switches off the 3D views' per-type object visibility filters
+(``show_object_viewport_camera`` and friends): always for the scenery (camera, light, light probe, speaker), and with
+Hidden or Ghost also for the types the plate holds (``show_object_viewport_mesh`` and so on). Nothing is written to any
+object, collection or view layer, so slicing, staleness, Arrange, selection and undo are unaffected. The filters are UI
 state saved in the .blend, so what we switched is **recorded** (a runtime set, which survives undo, and a string on
 each scene's preview settings, which survives a crash) and put back
 
@@ -17,6 +19,9 @@ Preview is shown (maximise, split, a duplicated workspace) starts with the filte
 record also keeps what the user had off, and any other copy of our switched-off filter is put back with ours
 (``core/preview_model.plan``). The preview draw handler notices a view in the wrong state and asks for a ``sync`` on a
 timer (writing UI state from inside a draw callback is not safe).
+
+The Slicer workspace's views have the scenery off for good (``workspace.declutter``), so their scenery filters are never
+switched or recorded here, and leaving Preview does not bring the camera back there.
 """
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ import bpy
 
 from ..core import logs
 from ..core import preview_model as pm
-from . import plate_collection, registry
+from . import plate_collection, registry, workspace
 from .preview import runtime
 
 log = logs.get_logger("model_visibility")
@@ -49,10 +54,20 @@ def _spaces():
                     yield screen.name, ai, si, space
 
 
+def _own_screens() -> set[str]:
+    """Screens of the Slicer workspace. Their scenery filters are the workspace's own (off for good): never ours."""
+    return {s.name for w in bpy.data.workspaces if workspace.is_ours(w) for s in w.screens}
+
+
+def _managed(screen: str, own: set[str]) -> tuple[str, ...]:
+    return tuple(pm.TYPE_FILTERS.values()) if screen in own else pm.ALL_FILTERS
+
+
 def _state() -> dict[str, bool]:
     out = {}
+    own = _own_screens()
     for sname, ai, si, space in _spaces():
-        for prop in pm.TYPE_FILTERS.values():
+        for prop in _managed(sname, own):
             out[pm.space_key(sname, ai, si, prop)] = bool(getattr(space, prop, True))
     return out
 
@@ -97,14 +112,12 @@ def _store_record(keys: set[str], user_off: set[str] = frozenset()) -> None:
 
 
 def desired(scene) -> tuple[bool, tuple[str, ...]]:
-    """``(hide, filter props)`` for ``scene``: whether its views keep the model out, and which types."""
+    """``(hide, filter props)`` for ``scene``: whether its views hide anything, and which types."""
     sw = getattr(scene, "slicewright", None)
-    if sw is None:
+    if sw is None or not pm.in_preview(sw.mode, runtime.get(scene) is not None):
         return False, ()
-    hide = pm.wants_hide(sw.preview.model_display, sw.mode, runtime.get(scene) is not None)
-    if not hide:
-        return False, ()
-    return True, pm.filter_props(o.type for o in plate_collection.plate_objects(scene))
+    return True, pm.preview_props(sw.preview.model_display,
+                                  (o.type for o in plate_collection.plate_objects(scene)))
 
 
 # -- applying ----------------------------------------------------------------------------------------------------
@@ -234,14 +247,17 @@ def check_draw(context) -> None:
     sw = getattr(scene, "slicewright", None)
     if sw is None:
         return
-    hide = pm.wants_hide(sw.preview.model_display, sw.mode, runtime.get(scene) is not None)
+    hide = pm.in_preview(sw.mode, runtime.get(scene) is not None)
     was_hide, props = _applied.get(scene.name, (False, ()))
     space = context.space_data
     wrong = hide != was_hide or _dirty
-    if not wrong and hide and space is not None:
-        wrong = any(getattr(space, p, False) for p in props)
-    if not wrong and not hide and _record and space is not None:
-        wrong = any(not getattr(space, p, True) for p in pm.TYPE_FILTERS.values())
+    if not wrong and space is not None and (hide or _record):
+        screen = getattr(context, "screen", None)
+        managed = _managed(screen.name if screen is not None else "", _own_screens())
+        if hide:
+            wrong = any(getattr(space, p, False) for p in props if p in managed)
+        else:
+            wrong = any(not getattr(space, p, True) for p in managed)
     if wrong:
         _schedule()
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import bpy
 
-from ..core import workspace_plan as plan
+from ..core import preview_model, workspace_plan as plan
 from ..core.logs import get_logger
 from ..names import PACKAGE_ID, TAB_NAME, panel_order
 from . import registry
@@ -134,10 +134,20 @@ def frame_plate(r3d, scene) -> None:
     r3d.view_distance = extent * 1.7 * per_mm
 
 
+def declutter(view, outliner) -> None:
+    """Take the scenery out of a 3D view and an outliner. View settings only: no object is touched."""
+    for prop in preview_model.SCENERY_FILTERS.values():
+        setattr(view, prop, False)
+    for prop in plan.OUTLINER_HIDDEN:
+        setattr(outliner, prop, False)
+
+
 def configure(win, screen, pointers) -> None:
-    """Editor settings of the new areas: sidebar open in the viewport, the Scene tab in the Properties editor."""
+    """Editor settings of the new areas: sidebar open in the viewport, no cameras or lights in it or in the outliner,
+    the settings tab in the Properties editor."""
     area = _find_area(screen, pointers["viewport"])
     area.spaces.active.show_region_ui = True
+    declutter(area.spaces.active, _find_area(screen, pointers["outliner"]).spaces.active)
     frame_plate(area.spaces.active.region_3d, bpy.context.scene)
     props = _find_area(screen, pointers["settings"]).spaces.active
     props.context = CONTEXT.upper()

@@ -27,7 +27,9 @@
   "0017-brick-layers",
   "0018-curved-layers",
   "0019-top-skin",
-  "0020-real-top-height"
+  "0020-real-top-height",
+  "0021-skin-ironing",
+  "0022-combine-interior-layers"
  ],
  "source_url": "https://github.com/michaelnarine/slicewright/releases/tag/engine-v1.0.0.dev0",
  "version": "1.0.0.dev0"

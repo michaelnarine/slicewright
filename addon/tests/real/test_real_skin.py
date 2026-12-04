@@ -20,12 +20,14 @@ PRINTER = "Bambu Lab P2S 0.4 nozzle"
 H, R, LAYERS = 0.2, 25.0, 3
 
 
-def run(real_sc, library, process_extra=None):
+def run(real_sc, library, process_extra=None, iron=False):
     machine, process, filaments, (cx, cy) = presets(library, PRINTER)
     v, t = hemisphere(R, (cx, cy))
-    applied = skin.apply(machine, process, [ExtractedObject("dome", "dome", v, t)], LAYERS)
+    process = {**process, **(process_extra or {})}
+    applied = skin.apply(machine, process, [ExtractedObject("dome", "dome", v, t)], LAYERS, iron=iron,
+                         filament=filaments[0])
     runner = jobs.JobRunner(real_sc)
-    runner.start(jobs.SliceRequest(machine, {**applied.process, **(process_extra or {})}, filaments, applied.objects,
+    runner.start(jobs.SliceRequest(machine, applied.process, filaments, applied.objects,
                                    project={"curr_bed_type": "Textured PEI Plate"}))
     return drive(runner, timeout=180)[-1], np.array([cx, cy]), applied
 
@@ -143,6 +145,79 @@ def test_skin_travels_are_short_hops_or_go_over_the_top_and_the_end_gcode_clears
     assert f"; max_z_height: {R:.2f}" in text                    # the skin's top, not the flat layers'
     assert f"; total layer number: {len(result.layers['z'])}" in text
     assert "z_skin_paths" not in text
+
+
+@pytest.fixture(scope="module")
+def ironed(real_sc, library):
+    final, centre, applied = run(real_sc, library, {"ironing_speed": "17", "ironing_flow": "15%"}, iron=True)
+    assert final.state == jobs.DONE, final
+    p = Print(real_sc, final.result, centre)
+    roles = real_sc.enums()["role"]
+    p.iron = p.extrude & (final.result.moves["role"] == roles["Ironing"])
+    return final.result, p, applied, centre
+
+
+def test_ironing_follows_the_skin_after_it_with_the_presets_speed_and_flow(sliced, ironed):
+    result, p, applied, _ = ironed
+    assert p.iron.sum() > 1000
+    skin_only = p.skin & ~p.iron
+    assert np.flatnonzero(skin_only).max() < np.flatnonzero(p.iron).min()
+    assert len(result.layers["z"]) == len(sliced[0].layers["z"])                    # part of the last layer
+    reach_skin = p.radius[skin_only].max()
+    assert reach_skin < sliced[1].radius[sliced[1].skin].max() - 0.5                # pulled back for the transition
+    assert np.ptp(p.pos[p.iron, 2]) > 0.5                                           # curved, over the whole skin
+    reach = R * math.sin(math.radians(applied.limit))
+    assert reach - 1.0 < p.radius[p.iron].max() < reach + 0.3                       # no farther than the head allows
+    assert p.radius[p.iron].max() > reach_skin + 0.6                                # past the skin, onto flat layers
+    speed = result.moves["feedrate"][p.iron]
+    assert np.allclose(speed, 17.0, atol=0.01), np.unique(speed)
+    # the volume: area * layer height * flow (lines one spacing apart cover the area once)
+    i = np.flatnonzero(p.iron)
+    length = np.linalg.norm(p.pos[i, :2] - p.pos[i - 1, :2], axis=1)
+    per_mm = result.moves["mm3_per_mm"][i]
+    spacing = applied.ironing.spacing                                               # the preset's own, 0.15 mm
+    assert np.average(per_mm, weights=length) == pytest.approx(spacing * H * 0.15, rel=0.05)     # with the flow ratio
+    assert length.sum() * spacing == pytest.approx(math.pi * p.radius[p.iron].max() ** 2, rel=0.2)
+
+
+def test_the_nozzles_flat_never_digs_into_what_is_printed(ironed):
+    """Along every ironing move, nothing printed before it under the nozzle's flat stands above the tip; and the tip
+    stays close enough to the surface to iron it."""
+    _, p, applied, _ = ironed
+    material, order = p.line_points(p.extrude & ~p.iron, step=0.15)
+    path, moves = p.line_points(p.iron, step=0.25)
+    worst = -np.inf
+    for q in path:
+        under = np.hypot(material[:, 0] - q[0], material[:, 1] - q[1]) <= skin.NOZZLE_FLAT - 0.03
+        if under.any():
+            worst = max(worst, float(material[under, 2].max() - q[2]))
+    assert worst < 0.03, worst
+    surface = np.sqrt(R * R - np.sum((path[:, :2] - ironed[3]) ** 2, axis=1))
+    gap = path[:, 2] - surface
+    highest = skin.NOZZLE_FLAT * math.tan(math.radians(applied.limit)) + 0.5 * H + 0.08
+    assert gap.min() > -0.5 * H - 0.01 and gap.max() < highest, (gap.min(), gap.max())     # a flat step may show
+    first, last = np.flatnonzero(p.iron).min(), np.flatnonzero(p.iron).max()
+    travels = [i for i in np.flatnonzero(p.travel) if first < i <= last]
+    for i in travels:
+        a, b = p.pos[i - 1], p.pos[i]
+        assert np.linalg.norm(b[:2] - a[:2]) <= 1.01 or min(a[2], b[2]) >= R + 0.55, (i, a, b)
+
+
+def test_the_print_head_stays_clear_while_ironing(ironed):
+    _, p, applied, _ = ironed
+    points, order = p.line_points(p.extrude)
+    slope = applied.nozzle / skin.HEAD_HALF_WIDTH
+    worst = -np.inf
+    for i in np.flatnonzero(p.iron)[::3]:
+        tip = p.pos[i]
+        earlier = points[(order < i) & (points[:, 2] > tip[2])]
+        if not len(earlier):
+            continue
+        d = np.linalg.norm(earlier[:, :2] - tip[:2], axis=1)
+        near = d > skin.NOZZLE_FLAT
+        rise = earlier[near, 2] - tip[2]
+        worst = max(worst, float((rise - np.minimum(d[near] * slope, applied.nozzle)).max(initial=-np.inf)))
+    assert worst < 0.06, worst
 
 
 def test_combinations_it_cannot_do_are_refused_with_the_reason(real_sc, library):

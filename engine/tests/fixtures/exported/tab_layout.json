@@ -1355,6 +1355,16 @@
      }
     },
     {
+     "custom": "combine_interior",
+     "keys": [
+      "combine_interior",
+      "combine_interior_height",
+      "combine_inner_walls"
+     ],
+     "title": "Combine interior layers",
+     "wiki": {}
+    },
+    {
      "custom": null,
      "keys": [
       "align_infill_direction_to_model",

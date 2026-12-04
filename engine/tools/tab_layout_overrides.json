@@ -10,6 +10,21 @@
      "brick_layers"
     ],
     "reason": "Slicewright patch 0017 adds this option; Orca's Tab.cpp does not list it"
+   },
+   {
+    "op": "add_group",
+    "page": "Strength",
+    "after": "Infill",
+    "group": {
+     "title": "Combine interior layers",
+     "keys": [
+      "combine_interior",
+      "combine_interior_height",
+      "combine_inner_walls"
+     ],
+     "custom": "combine_interior"
+    },
+    "reason": "Slicewright patch 0022 adds these options; Orca's Tab.cpp does not list them"
    }
   ],
   "filament": [

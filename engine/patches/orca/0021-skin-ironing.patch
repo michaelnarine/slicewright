@@ -1,0 +1,186 @@
+From: Michael Narine <michael@verita-ai.com>
+Date: Mon, 30 Nov 2026 21:10:00 -0500
+Subject: [PATCH] Non-planar ironing: iron the curved top skin
+
+Purpose: z_skin_paths may end with an ironing block ("I spacing" and paths): thin passes along the finished skin,
+planned by the application so the nozzle's flat never reaches below what is printed. They are printed after the last
+skin layer as Ironing moves, at the preset's ironing speed (or the filament's override) and ironing fan speed, with a
+volume of thickness * spacing per mm. Preview and time estimate include them.
+
+Not tested on a printer. G-code is unchanged while the block is absent.
+SPDX-License-Identifier: AGPL-3.0-only
+Upstream-Status: Not-upstreamable depends on the Slicewright add-on to plan the paths
+Orca-Base: v2.4.2
+
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index 5d5c9777..d2ebd5b2 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -4471,26 +4471,10 @@ std::string GCode::extrude_skin(const Print &print)
+         gcode += m_writer.set_print_acceleration((unsigned int)std::min(top, SKIN_ACCELERATION));
+     }
+ 
+-    for (const ZSkin::Layer &layer : skin.layers) {
+-        // The tags the G-code processor builds the preview's layers from.
+-        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
+-        sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", layer.z);
+-        gcode += buf;
+-        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), layer_height);
+-        gcode += buf;
+-        gcode += m_writer.update_progress(++ m_layer_index, m_layer_count);
+-        m_last_layer_z = float(layer.z);
+-        m_last_height  = float(layer_height);
+-        m_last_processor_extrusion_role = erTopSolidInfill;
+-        sprintf(buf, ";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(),
+-                ExtrusionEntity::role_to_string(erTopSolidInfill).c_str());
+-        gcode += buf;
+-        m_last_width = float(skin.width);
+-        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Width).c_str(), m_last_width);
+-        gcode += buf;
+-
++    // Paths along the surface; ``tag_height``: each segment's thickness is its recorded line height.
++    auto extrude_paths = [&](const std::vector<std::vector<ZSkin::Point>> &paths, double mm_per_s, double spacing, bool tag_height) {
+         bool first_path = true;
+-        for (const std::vector<ZSkin::Point> &path : layer.paths) {
++        for (const std::vector<ZSkin::Point> &path : paths) {
+             const Vec3d start = position(path.front());
+             if (!first_path && (start.head<2>() - m_writer.get_position().head<2>()).norm() <= SKIN_HOP) {
+                 gcode += m_writer.travel_to_xyz(start, "next line", true);
+@@ -4503,18 +4487,64 @@ std::string GCode::extrude_skin(const Print &print)
+                 gcode += m_writer.unretract();
+             }
+             first_path = false;
+-            gcode += m_writer.set_speed(speed * 60.);
++            gcode += m_writer.set_speed(mm_per_s * 60.);
+             for (size_t i = 1; i < path.size(); ++ i) {
+                 const double length = std::hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+-                if (std::abs(m_last_height - path[i].t) > 0.005) {
++                if (tag_height && std::abs(m_last_height - path[i].t) > 0.005) {
+                     m_last_height = float(path[i].t);
+                     sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), m_last_height);
+                     gcode += buf;
+                 }
+-                const double e = m_writer.filament()->e_per_mm3() * path[i].t * skin.spacing * length;
++                const double e = m_writer.filament()->e_per_mm3() * path[i].t * spacing * length;
+                 gcode += m_writer.extrude_to_xyz(position(path[i]), e);
+             }
+         }
++    };
++
++    for (const ZSkin::Layer &layer : skin.layers) {
++        // The tags the G-code processor builds the preview's layers from.
++        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
++        sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", layer.z);
++        gcode += buf;
++        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), layer_height);
++        gcode += buf;
++        gcode += m_writer.update_progress(++ m_layer_index, m_layer_count);
++        m_last_layer_z = float(layer.z);
++        m_last_height  = float(layer_height);
++        m_last_processor_extrusion_role = erTopSolidInfill;
++        sprintf(buf, ";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(),
++                ExtrusionEntity::role_to_string(erTopSolidInfill).c_str());
++        gcode += buf;
++        m_last_width = float(skin.width);
++        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Width).c_str(), m_last_width);
++        gcode += buf;
++
++        extrude_paths(layer.paths, speed, skin.spacing, true);
++    }
++
++    if (!skin.iron.empty()) {
++        // Ironing over the finished surface, with the preset's ironing speed and fan; the planner placed the paths so
++        // the nozzle's flat never reaches below what is printed.
++        const PrintRegionConfig &region = print.objects().front()->printing_region(0).config();
++        const double iron_speed = region.filament_ironing_speed.is_nil(filament) ? region.ironing_speed.value
++                                                                                 : region.filament_ironing_speed.get_at(filament);
++        const int    iron_fan   = m_config.ironing_fan_speed.get_at(filament);
++        if (iron_fan >= 0)
++            gcode += m_writer.set_fan((unsigned int)iron_fan);
++        // Width and height as Orca records them for its own ironing (a very thin, wide bead).
++        const double nozzle = print.config().nozzle_diameter.get_at(m_writer.filament()->extruder_id());
++        const double height = skin.iron.front().back().t * skin.iron_spacing / nozzle;
++        m_last_processor_extrusion_role = erIroning;
++        sprintf(buf, ";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(),
++                ExtrusionEntity::role_to_string(erIroning).c_str());
++        gcode += buf;
++        m_last_width = Flow::rounded_rectangle_extrusion_width_from_spacing(float(nozzle), float(height));
++        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Width).c_str(), m_last_width);
++        gcode += buf;
++        m_last_height = float(height);
++        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), m_last_height);
++        gcode += buf;
++        extrude_paths(skin.iron, iron_speed, skin.iron_spacing, false);
+     }
+     gcode += m_writer.retract();
+     gcode += m_writer.travel_to_z(clearance, "clear the top skin", true);
+diff --git a/src/libslic3r/GCode/ZSkin.cpp b/src/libslic3r/GCode/ZSkin.cpp
+index b41eccdd..1d5b17af 100644
+--- a/src/libslic3r/GCode/ZSkin.cpp
++++ b/src/libslic3r/GCode/ZSkin.cpp
+@@ -17,6 +17,9 @@ double ZSkin::max_z() const
+         for (const std::vector<Point> &path : layer.paths)
+             for (const Point &point : path)
+                 highest = std::max(highest, point.z);
++    for (const std::vector<Point> &path : iron)
++        for (const Point &point : path)
++            highest = std::max(highest, point.z);
+     return highest;
+ }
+ 
+@@ -32,7 +35,13 @@ std::unique_ptr<ZSkin> ZSkin::parse(const std::string &text, std::string &error)
+     size_t      total = 0;
+     std::string tag;
+     while (in >> tag) {
+-        if (tag == "L") {
++        if (tag == "I") {
++            if (skin->layers.empty() || skin->iron_spacing > 0 || !(in >> skin->iron_spacing) || !(skin->iron_spacing > 0) ||
++                !(skin->iron_spacing <= skin->width)) {
++                error = "ironing comes once, after the skin layers, with a spacing no wider than their lines";
++                return nullptr;
++            }
++        } else if (tag == "L" && !(skin->iron_spacing > 0)) {
+             Layer layer;
+             if (!(in >> layer.z) || !(layer.z > 0)) {
+                 error = "a layer needs a height above the bed";
+@@ -51,7 +60,7 @@ std::unique_ptr<ZSkin> ZSkin::parse(const std::string &text, std::string &error)
+                     error = "a point needs x, y, a height above the bed and a thickness";
+                     return nullptr;
+                 }
+-            skin->layers.back().paths.push_back(std::move(path));
++            (skin->iron_spacing > 0 ? skin->iron : skin->layers.back().paths).push_back(std::move(path));
+         } else {
+             error = "unknown entry in the skin paths";
+             return nullptr;
+@@ -62,6 +71,10 @@ std::unique_ptr<ZSkin> ZSkin::parse(const std::string &text, std::string &error)
+         error = "every skin layer needs a path";
+         return nullptr;
+     }
++    if (skin->iron_spacing > 0 && skin->iron.empty()) {
++        error = "ironing needs a path";
++        return nullptr;
++    }
+     return skin;
+ }
+ 
+diff --git a/src/libslic3r/GCode/ZSkin.hpp b/src/libslic3r/GCode/ZSkin.hpp
+index 325f8179..19eb2981 100644
+--- a/src/libslic3r/GCode/ZSkin.hpp
++++ b/src/libslic3r/GCode/ZSkin.hpp
+@@ -23,9 +23,15 @@ struct ZSkin
+     double             spacing { 0 };           // distance between lines: a segment holds t * spacing mm3 per mm
+     std::vector<Layer> layers;                  // in print order
+ 
++    // Ironing over the finished skin (optional): thin passes along the surface, printed after the last skin layer. A
++    // segment holds t * iron_spacing mm3 per mm, t being the layer height times the ironing flow.
++    double                          iron_spacing { 0 };
++    std::vector<std::vector<Point>> iron;
++
+     double max_z() const;
+ 
+-    // "width spacing", then per layer "L z" and per path "P n x y z t ..." (n points).
++    // "width spacing", then per layer "L z" and per path "P n x y z t ..." (n points); optionally, last, "I spacing"
++    // followed by the ironing paths.
+     // Returns nullptr and sets ``error`` for anything else.
+     static std::unique_ptr<ZSkin> parse(const std::string &text, std::string &error);
+ };

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What happens to the plate's source objects while the viewport shows the Preview. No ``bpy``.
+"""What the viewport hides while it shows the Preview: the plate's source objects and the scenery. No ``bpy``.
 
 The Preview option "Model" is Hidden (default), Ghost or Shown. Hidden and Ghost keep the source objects from blocking
 the view of the toolpaths. The mechanism writes **no object data** (so nothing is lost to a crash, a save, an
@@ -38,10 +38,30 @@ TYPE_FILTERS = {
 }
 
 
+# Scene dressing that is never printed (the default camera and light). Out of every Preview, and always out of the
+# Slicer workspace.
+SCENERY_FILTERS = {
+    "CAMERA": "show_object_viewport_camera", "LIGHT": "show_object_viewport_light",
+    "LIGHT_PROBE": "show_object_viewport_light_probe", "SPEAKER": "show_object_viewport_speaker",
+}
+ALL_FILTERS = tuple(TYPE_FILTERS.values()) + tuple(SCENERY_FILTERS.values())
+
+
+def in_preview(mode: str, has_preview: bool) -> bool:
+    """The scene is in Preview and there is a preview to look at: its views hide the scenery."""
+    return mode == "PREVIEW" and has_preview
+
+
 def wants_hide(model: str, mode: str, has_preview: bool) -> bool:
-    """The model is kept out of the viewport: the scene is in Preview, there is a preview to look at, and the
-    option is Hidden or Ghost."""
-    return mode == "PREVIEW" and has_preview and model in (HIDDEN, GHOST)
+    """The model is kept out of the viewport too: a Preview is shown and the option is Hidden or Ghost."""
+    return in_preview(mode, has_preview) and model in (HIDDEN, GHOST)
+
+
+def preview_props(model: str, object_types: Iterable[str]) -> tuple[str, ...]:
+    """The filters to switch off while a Preview is shown: the scenery, plus the plate's types unless the model is
+    Shown."""
+    plate = filter_props(object_types) if model in (HIDDEN, GHOST) else ()
+    return tuple(sorted(set(plate) | set(SCENERY_FILTERS.values())))
 
 
 def filter_props(object_types: Iterable[str]) -> tuple[str, ...]:

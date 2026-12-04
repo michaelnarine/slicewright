@@ -100,6 +100,14 @@ Preparing it found and fixed three faults that affected every Bambu slice made t
 
 Built as asked by the owner: flat core, then curved layers on top (engine patch `0019-top-skin.patch`, `core/skin.py`, 03 4.8; the research's option a2). Before any print: measure the nozzle tip to the lowest part of the head and its horizontal distance on the P2S, correct `HEAD_HALF_WIDTH`, dry run without filament. To do: perimeter loop at the skin's edge, flow and speed tuning, A1 mini check.
 
+### Non-planar ironing (2026-11-30)
+
+Built (engine patch `0021-skin-ironing.patch`, `core/skin.py`, 03 4.8): "Iron the top skin" irons the curved skin along its surface; curved layers and Z contouring already do it with the preset's ironing. Tested in software only. Before trusting it: print test with ironing on and off; measure the nozzle's flat (`NOZZLE_FLAT`, assumed 0.5 mm radius); tune flow and spacing on slopes (the flat touches only on its uphill edge there).
+
+### Combine interior layers (2026-12-04)
+
+Built as asked by the owner: fine outer wall, thick inner walls and sparse infill (engine patch `0022-combine-interior-layers.patch`, our own code inspired by Orca's infill combination; `core/combine_interior.py`; 03 4.7a). Heights offered from the nozzle and layer height. Tested in software only. Before trusting it: print test bars at 0.12/0.36 and 0.2/0.4 against plain prints (look, layer bonding, strength); check the flow of thick beads (the volume per mm doubles or triples, so the volumetric limit slows them); check the outer wall where its neighbouring inner wall comes only every second or third layer; consider thick solid infill and gap fill later.
+
 ### Non-planar slicing: order of work and purpose
 
 Decided 2026-11-24. Printers: **Bambu P2S** and **Bambu A1 mini**. Research and Stage 0 results are in `BlenderSlicer-local/research/non-planar/`.

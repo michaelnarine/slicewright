@@ -20,6 +20,18 @@ def test_filter_props_cover_the_plate_types_and_skip_unknown_ones():
     assert pm.filter_props([]) == ()
 
 
+def test_every_preview_hides_the_scenery_and_the_option_decides_about_the_model():
+    scenery = set(pm.SCENERY_FILTERS.values())
+    assert {"show_object_viewport_camera", "show_object_viewport_light"} <= scenery
+    for model in (pm.HIDDEN, pm.GHOST):
+        assert set(pm.preview_props(model, ["MESH"])) == scenery | {MESH}
+    assert set(pm.preview_props(pm.SHOWN, ["MESH"])) == scenery
+    assert pm.in_preview("PREVIEW", True) and not pm.in_preview("PREPARE", True)
+    assert not pm.in_preview("PREVIEW", False)
+    assert set(pm.ALL_FILTERS) == scenery | set(pm.TYPE_FILTERS.values())
+    assert not scenery & set(pm.TYPE_FILTERS.values())
+
+
 def test_record_round_trip_and_damaged_records():
     keys = {K("Layout", 3, 0, MESH), K("Modeling", 1, 0, CURVE)}
     assert pm.decode_record(pm.encode_record(keys)) == keys

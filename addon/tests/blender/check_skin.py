@@ -61,6 +61,32 @@ class SkinTests(ModeBase):
         self.sw.skin_layers = 4
         self.assertIs(self.staleness.check_now(self.scene), True)
 
+    def test_ironing_is_off_by_default_and_adds_its_lines_from_the_preset(self):
+        self.sw.top_skin = True
+        self.assertFalse(self.sw.skin_ironing)
+        self.assertNotIn("I", self.inputs.build_request(bpy.context).process["z_skin_paths"].split())
+        self.sw.skin_ironing = True
+        request = self.inputs.build_request(bpy.context)
+        words = request.process["z_skin_paths"].split()
+        self.assertIn("I", words)
+        self.assertGreater(float(words[words.index("I") + 1]), 0)
+        self.assertIn("ironed", " ".join(i["message"] for i in request.issues if i["code"] == "top_skin"))
+
+    def test_switching_ironing_on_puts_the_slice_out_of_date(self):
+        self.sw.top_skin = True
+        self.assertEqual(bpy.ops.slicewright.slice(), {"FINISHED"})
+        self.pump()
+        self.assertIs(self.staleness.check_now(self.scene, objects=True), False)
+        self.sw.skin_ironing = True
+        self.assertIs(self.staleness.check_now(self.scene), True)
+
+    def test_the_transition_is_1_mm_by_default_and_changing_it_replans(self):
+        self.sw.top_skin = self.sw.skin_ironing = True
+        self.assertAlmostEqual(self.sw.skin_iron_transition, 1.0)
+        wide = self.inputs.build_request(bpy.context).process["z_skin_paths"]
+        self.sw.skin_iron_transition = 0.0
+        self.assertNotEqual(self.inputs.build_request(bpy.context).process["z_skin_paths"], wide)
+
     def test_what_it_cannot_do_says_why(self):
         self.sw.top_skin = True
         self.sw.curved_layers = True

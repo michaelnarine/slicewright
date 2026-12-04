@@ -203,7 +203,7 @@ def current_key(scene, *, objects: bool) -> str | None:
         _rt.plate[scene.name] = _plate_info(scene)
     try:
         printer, process, filaments = slice_inputs.gather_presets(sw)
-        changed = slice_inputs.shaped(sw, printer, process, extracted) if reshaped and keys else None
+        changed = slice_inputs.shaped(sw, printer, process, filaments, extracted) if reshaped and keys else None
     except slice_inputs.InputError:
         return None
     if changed is not None:

@@ -119,6 +119,14 @@ class SLICEWRIGHT_PG_Scene(bpy.types.PropertyGroup):
     skin_layers: IntProperty(
         name="Skin layers", default=3, min=1, max=8, update=staleness.inputs_changed,
         description="How many curved layers the top skin has")
+    skin_ironing: BoolProperty(
+        name="Iron the top skin (experimental)", default=False, update=staleness.inputs_changed,
+        description="Smooth the finished top skin with thin passes along its surface, using the preset's ironing flow, "
+                    "spacing and speed. Not print tested")
+    skin_iron_transition: FloatProperty(
+        name="Transition (mm)", default=1.0, min=0.0, max=5.0, precision=1, step=10, update=staleness.inputs_changed,
+        description="How far the ironing reaches past the curved skin onto the flat layers, to smooth the join. The "
+                    "skin stops this far short of steeper ground, so the nozzle stays where the print head is clear")
 
     preview: PointerProperty(type=preview_props.SLICEWRIGHT_PG_preview)
 

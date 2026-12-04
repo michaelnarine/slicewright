@@ -170,6 +170,25 @@ class SettingsTests(unittest.TestCase):
         self.pg.printer_edits.nozzle_diameter = "0.4,0.4"
         self.assertIn("Extruders: 2", self.draw("printer", "Extruder").labels())
 
+    def test_the_combine_interior_drawer_offers_heights_for_the_nozzle_and_layer(self):
+        cfg = self.pg.process_edits
+        rec = self.draw("process", "Strength")
+        self.assertIn("combine_interior", rec.props())
+        self.assertNotIn("combine_interior_height", rec.props())
+        self.assertEqual(rec.operators("slicewright.combine_interior_height"), [])
+        cfg.combine_interior, cfg.layer_height = True, 0.12
+        rec = self.draw("process", "Strength")
+        buttons = rec.operators("slicewright.combine_interior_height")
+        self.assertEqual([c[2] for c in buttons], ["0.24", "0.36"])
+        self.assertEqual([round(c[3].value, 3) for c in buttons], [0.24, 0.36])
+        self.assertIn("combine_interior_height", rec.props())
+        self.assertIn("combine_inner_walls", rec.props())
+        self.assertTrue(any(t and t.startswith("Two layers (automatic): 0.24 mm") for t in rec.labels()), rec.labels())
+        self.pg.settings_role = "process"
+        self.assertEqual(bpy.ops.slicewright.combine_interior_height(value=0.36), {"FINISHED"})
+        self.assertAlmostEqual(cfg.combine_interior_height, 0.36, places=4)
+        self.assertTrue(any(t and t.startswith("Interior: 0.36 mm: 3 layers") for t in self.draw("process", "Strength").labels()))
+
     def test_nothing_is_drawn_without_a_preset(self):
         self.pg.printer_id = ""
         rec = self.draw("printer", "Basic information")

@@ -150,7 +150,9 @@ TAB_LAYOUT = {
         {"page": "Strength", "icon": "strength", "groups": [
             {"title": "Walls", "keys": ["wall_loops"], "wiki": {}, "custom": None},
             {"title": "Infill", "keys": ["sparse_infill_density", "sparse_infill_pattern"],
-             "wiki": {}, "custom": None}]},
+             "wiki": {}, "custom": None},
+            {"title": "Combine interior layers", "keys": ["combine_interior", "combine_interior_height", "combine_inner_walls"],
+             "wiki": {}, "custom": "combine_interior"}]},
         {"page": "Speed", "icon": "speed", "groups": [
             {"title": "Print speed",
              "keys": ["outer_wall_speed", "inner_wall_speed", "sparse_infill_speed"],

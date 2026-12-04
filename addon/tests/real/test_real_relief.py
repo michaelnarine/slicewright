@@ -133,3 +133,18 @@ def test_the_engine_refuses_what_it_cannot_bend(real_sc, library, extra, words):
 def test_a_broken_field_is_refused(real_sc, library):
     final, _, _ = run(real_sc, library, curved=False, process_extra={"z_warp_field": "1 2 3", "enable_arc_fitting": "0"})
     assert final.state == jobs.FAILED
+
+
+def test_the_engines_own_ironing_follows_the_curved_top(real_sc, library):
+    """Curved layers need no ironing of their own: the preset's ironing is bent with the layer it belongs to."""
+    final, centre, applied = run(real_sc, library, process_extra={"ironing_type": "top"})
+    assert final.state == jobs.DONE, final
+    result = final.result
+    v, t = wavy_block(centre=centre)
+    field, _ = relief.measure(v, t, H)
+    pos, layer, z, printed, _ = split(real_sc, result, centre)
+    iron = printed & (result.moves["role"] == real_sc.enums()["role"]["Ironing"])
+    assert iron.sum() > 100 and np.ptp(pos[iron, 2]) > 0.5
+    planar = z[layer[iron]]
+    weight = np.clip((planar - field.z0) / (field.z1 - field.z0), 0, 1)
+    assert np.abs(pos[iron, 2] - (planar + weight * field.at(pos[iron, 0], pos[iron, 1]))).max() < 0.03

@@ -35,6 +35,9 @@ CONFIG_KNOWN_DIFFERENCES: dict[str, str] = {
     **{k: "preset provenance metadata" for k in (
         "different_settings_to_system", "inherits_group", "print_compatible_printers", "filament_ids")},
     "brick_layers": "our own option (patch 0017), off here: official Orca does not have it",
+    "combine_interior": "our own option (patch 0022), off here: official Orca does not have it",
+    "combine_interior_height": "our own option (patch 0022), off here: official Orca does not have it",
+    "combine_inner_walls": "our own option (patch 0022), off here: official Orca does not have it",
     "thumbnails": "list separator spacing (', ' vs ',') in the serialized value",
 }
 _CONFIG_LINE = re.compile(r"^; ([A-Za-z0-9_]+) = ")

@@ -1,0 +1,428 @@
+From: Michael Narine <michael@verita-ai.com>
+Date: Fri, 4 Dec 2026 09:50:00 -0500
+Subject: [PATCH] Combine interior layers: inner walls and sparse infill in thick layers, the outer wall on every layer
+
+A new region option, combine_interior, groups runs of consecutive layers that have the same height, the same outline
+(within a quarter of the nozzle) and only sparse infill. In a group of n layers the lower layers print the outer wall
+only; the top layer prints the inner walls and the sparse infill as well, n times as thick (the volume per mm follows,
+the width grows by what the flatter bead ends take). The first layer and every layer with top, bottom, bridge or solid
+infill print as usual. combine_interior_height sets the height (0: two layers), never taller than the nozzle;
+combine_inner_walls (on by default) can keep the inner walls thin and thicken the infill only. Planned once per object at
+G-code export (GCode/CombineInterior.cpp, our own code), so no slicing step changes. Print::validate refuses several
+filaments, spiral vase, Z contouring, curved layers, brick layers and a height above the nozzle.
+
+Purpose: Print fine outer walls and a fast, thick interior in the same object.
+Not tested on a printer. G-code is unchanged while the option is off.
+SPDX-License-Identifier: AGPL-3.0-only
+Upstream-Status: Pending
+Orca-Base: v2.4.2
+
+diff --git a/src/libslic3r/CMakeLists.txt b/src/libslic3r/CMakeLists.txt
+index b946b078..01fd2b04 100644
+--- a/src/libslic3r/CMakeLists.txt
++++ b/src/libslic3r/CMakeLists.txt
+@@ -226,6 +226,8 @@ set(lisbslic3r_sources
+     GCode/ZWarp.hpp
+     GCode/ZSkin.cpp
+     GCode/ZSkin.hpp
++    GCode/CombineInterior.cpp
++    GCode/CombineInterior.hpp
+     GCode/CoolingBuffer.hpp
+     GCode/TimelapsePosPicker.cpp
+     GCode/TimelapsePosPicker.hpp
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index d2ebd5b2..84120e9f 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -8,6 +8,7 @@
+ #include "GCode.hpp"
+ #include "GCode/ZWarp.hpp"
+ #include "GCode/ZSkin.hpp"
++#include "GCode/CombineInterior.hpp"
+ #include "Exception.hpp"
+ #include "ExtrusionEntity.hpp"
+ #include "EdgeGrid.hpp"
+@@ -2484,6 +2485,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
+             throw Slic3r::RuntimeError("Curved layers: " + error);
+         m_z_warp->set_limits(print.objects().front()->config().layer_height.value, print.config().printable_height.value);
+     }
++    m_combine_plan.clear();
+     m_z_skin.reset();
+     if (!print.config().z_skin_paths.value.empty()) {
+         std::string error;
+@@ -6313,8 +6315,17 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
+                 : (m_config.is_infill_first == is_infill_first);
+             if (!should_print) continue;
+ 
++            const int thick = m_config.combine_interior && m_config.combine_inner_walls ? this->combine_interior_factor() : 0;
+             for (const ExtrusionEntity* ee : region.perimeters) {
+                 const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(ee);
++                if (thick != 0 && loop != nullptr && CombineInterior::is_inner_wall(*loop)) {
++                    if (thick >= 2) {
++                        ExtrusionLoop thicker = *loop;
++                        CombineInterior::thicken(thicker, thick);
++                        gcode += this->extrude_loop(thicker, "perimeter", -1., region.perimeters);
++                    }
++                    continue;
++                }
+                 if (loop != nullptr && m_config.brick_layers && m_layer != nullptr)
+                     gcode += this->extrude_brick_loop(*loop, &region - &by_region.front(), region.perimeters);
+                 else
+@@ -6324,6 +6335,17 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
+     return gcode;
+ }
+ 
++// Combine interior layers: what the current layer does, see CombineInterior.hpp. 0 when it prints as usual.
++int GCode::combine_interior_factor()
++{
++    if (m_layer == nullptr || m_layer->object() == nullptr)
++        return 0;
++    auto it = m_combine_plan.find(m_layer->object());
++    if (it == m_combine_plan.end())
++        it = m_combine_plan.emplace(m_layer->object(), CombineInterior::plan(*m_layer->object())).first;
++    return m_layer->id() < it->second.size() ? int(it->second[m_layer->id()]) : 0;
++}
++
+ // Brick layers: a loop that may be raised is a plain inner wall on an odd inset. Overhang and bridging walls, the outer
+ // wall and the walls between raised ones stay on their layer.
+ static bool brick_candidate(const ExtrusionLoop &loop)
+@@ -6436,9 +6458,20 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
+         if (! region.infills.empty()) {
+             extrusions.clear();
+             extrusions.reserve(region.infills.size());
++            std::vector<std::unique_ptr<ExtrusionEntity>> thicker;
++            m_config.apply(print.get_print_region(&region - &by_region.front()).config());
++            const int thick = !ironing && m_config.combine_interior ? this->combine_interior_factor() : 0;
+             for (ExtrusionEntity *ee : region.infills)
+-                if ((ee->role() == erIroning) == ironing)
+-                    extrusions.emplace_back(ee);
++                if ((ee->role() == erIroning) == ironing) {
++                    if (thick != 0 && ee->role() == erInternalInfill) {
++                        if (thick >= 2) {
++                            thicker.emplace_back(ee->clone());
++                            CombineInterior::thicken(*thicker.back(), thick);
++                            extrusions.emplace_back(thicker.back().get());
++                        }
++                    } else
++                        extrusions.emplace_back(ee);
++                }
+             if (! extrusions.empty()) {
+                 m_config.apply(print.get_print_region(&region - &by_region.front()).config());
+                 chain_and_reorder_extrusion_entities(extrusions, m_last_pos.to_point());
+diff --git a/src/libslic3r/GCode.hpp b/src/libslic3r/GCode.hpp
+index d29abd9e..21ad6e36 100644
+--- a/src/libslic3r/GCode.hpp
++++ b/src/libslic3r/GCode.hpp
+@@ -518,6 +518,10 @@ private:
+     std::string     extrude_brick_loop(const ExtrusionLoop &loop, size_t region_id, const ExtrusionEntitiesPtr &region_perimeters);
+     std::string     extrude_brick_raised(const Print &print);
+ 
++    // Combine interior layers: per object, what each layer does with its inner walls and sparse infill (see CombineInterior.hpp).
++    std::map<const PrintObject*, std::vector<unsigned char>> m_combine_plan;
++    int             combine_interior_factor();
++
+     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first);
+     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
+diff --git a/src/libslic3r/GCode/CombineInterior.cpp b/src/libslic3r/GCode/CombineInterior.cpp
+new file mode 100644
+index 00000000..0b0fe053
+--- /dev/null
++++ b/src/libslic3r/GCode/CombineInterior.cpp
+@@ -0,0 +1,145 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++#include "CombineInterior.hpp"
++
++#include <algorithm>
++#include <cmath>
++
++#include "../ClipperUtils.hpp"
++#include "../ExPolygon.hpp"
++#include "../ExtrusionEntity.hpp"
++#include "../ExtrusionEntityCollection.hpp"
++#include "../Layer.hpp"
++#include "../Print.hpp"
++#include "../Surface.hpp"
++
++namespace Slic3r {
++namespace CombineInterior {
++
++namespace {
++
++constexpr size_t   MAX_GROUP       = 8;
++constexpr double   SAME_HEIGHT     = 1e-4;     // mm
++constexpr double   OUTLINE_FRACTION = 0.25;    // of the nozzle: how far two layers' outlines may drift apart
++constexpr double   OUTLINE_AREA    = 0.01;     // mm2: what may stick out beyond that
++
++// Only sparse infill (or the void left where it is not printed) in the layer: no top, bottom, bridge or solid surface.
++bool sparse_only(const Layer &layer)
++{
++    for (const LayerRegion *region : layer.regions())
++        for (const Surface &surface : region->fill_surfaces.surfaces)
++            if (surface.surface_type != stInternal && surface.surface_type != stInternalVoid)
++                return false;
++    return true;
++}
++
++ExPolygons outline(const Layer &layer)
++{
++    ExPolygons out;
++    for (const LayerRegion *region : layer.regions())
++        append(out, to_expolygons(region->slices.surfaces));
++    return union_ex(out);
++}
++
++// Each outline lies inside the other grown by ``drift`` (scaled).
++bool same_outline(const ExPolygons &a, const ExPolygons &b, double drift)
++{
++    const double limit = scale_(1.) * scale_(1.) * OUTLINE_AREA;
++    return area(diff_ex(offset_ex(a, float(-drift)), b)) < limit && area(diff_ex(offset_ex(b, float(-drift)), a)) < limit;
++}
++
++void thicken_path(ExtrusionPath &path, double factor)
++{
++    const double height = path.height;
++    path.mm3_per_mm *= factor;
++    path.height      = float(height * factor);
++    path.width       = float(path.width + height * (factor - 1.) * (1. - M_PI / 4.));
++}
++
++} // namespace
++
++std::vector<unsigned char> plan(const PrintObject &object)
++{
++    std::vector<unsigned char> out;
++    // One region only: with several, the walls and infill of a layer may come from different settings.
++    if (object.num_printing_regions() != 1)
++        return out;
++    const PrintRegionConfig &config = object.printing_region(0).config();
++    if (!config.combine_interior)
++        return out;
++    double nozzle = 1e9;
++    for (double diameter : object.print()->config().nozzle_diameter.values)
++        nozzle = std::min(nozzle, diameter);
++    // No height given: two of the object's layers.
++    const double wanted  = config.combine_interior_height > 0. ? double(config.combine_interior_height) :
++                                                                2. * object.config().layer_height.value + 1e-6;
++    const double tallest = std::min(wanted, nozzle);
++    const auto        layers  = object.layers();
++    out.assign(layers.size(), 0);
++
++    // The layers are looked at once each: the plain-interior test and the outline are computed on first use.
++    std::vector<signed char> plain(layers.size(), -1);
++    std::vector<ExPolygons>  outlines(layers.size());
++    std::vector<bool>        have_outline(layers.size(), false);
++    auto is_plain = [&](size_t i) {
++        if (plain[i] < 0)
++            plain[i] = sparse_only(*layers[i]) ? 1 : 0;
++        return plain[i] == 1;
++    };
++    auto outline_of = [&](size_t i) -> const ExPolygons& {
++        if (!have_outline[i]) {
++            outlines[i]     = outline(*layers[i]);
++            have_outline[i] = true;
++        }
++        return outlines[i];
++    };
++
++    const double drift = scale_(OUTLINE_FRACTION * nozzle);
++    // Layer 0 (the first layer) always prints as usual.
++    for (size_t i = 1; i < layers.size();) {
++        const double height = layers[i]->height;
++        const size_t count  = std::min(MAX_GROUP, size_t(std::floor(tallest / height + 1e-4)));
++        bool         ok     = count >= 2 && i + count <= layers.size();
++        for (size_t k = i; ok && k < i + count; ++k) {
++            ok = std::abs(layers[k]->height - height) < SAME_HEIGHT && is_plain(k) &&
++                 (k == i || (std::abs(layers[k]->print_z - layers[k - 1]->print_z - height) < SAME_HEIGHT &&
++                             same_outline(outline_of(k - 1), outline_of(k), drift)));
++        }
++        if (!ok) {
++            ++i;
++            continue;
++        }
++        for (size_t k = i; k + 1 < i + count; ++k)
++            out[k] = 1;
++        out[i + count - 1] = (unsigned char)count;
++        i += count;
++    }
++    return out;
++}
++
++bool is_inner_wall(const ExtrusionLoop &loop)
++{
++    if (loop.paths.empty())
++        return false;
++    for (const ExtrusionPath &path : loop.paths)
++        if (path.role() != erPerimeter)
++            return false;
++    return true;
++}
++
++void thicken(ExtrusionEntity &entity, double factor)
++{
++    if (auto *path = dynamic_cast<ExtrusionPath*>(&entity))
++        thicken_path(*path, factor);
++    else if (auto *multi = dynamic_cast<ExtrusionMultiPath*>(&entity))
++        for (ExtrusionPath &part : multi->paths)
++            thicken_path(part, factor);
++    else if (auto *loop = dynamic_cast<ExtrusionLoop*>(&entity))
++        for (ExtrusionPath &part : loop->paths)
++            thicken_path(part, factor);
++    else if (auto *collection = dynamic_cast<ExtrusionEntityCollection*>(&entity))
++        for (ExtrusionEntity *child : collection->entities)
++            thicken(*child, factor);
++}
++
++} // namespace CombineInterior
++} // namespace Slic3r
+diff --git a/src/libslic3r/GCode/CombineInterior.hpp b/src/libslic3r/GCode/CombineInterior.hpp
+new file mode 100644
+index 00000000..af228c04
+--- /dev/null
++++ b/src/libslic3r/GCode/CombineInterior.hpp
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++#pragma once
++
++#include <vector>
++
++namespace Slic3r {
++
++class ExtrusionEntity;
++class ExtrusionLoop;
++class PrintObject;
++
++// Combine interior layers: the inner walls and the sparse infill are printed in thicker layers than the outer wall. A run of
++// consecutive layers with the same height, outline and nothing solid in them is a group: its lower layers print the
++// outer wall only, its top layer prints the interior as well, as thick as the whole group.
++namespace CombineInterior {
++
++// What each layer of the object does, indexed by layer id: 0 prints as usual, 1 leaves its interior to the layer above,
++// n >= 2 prints the interior of the n layers that end with it. Empty when the option is off or does not apply.
++std::vector<unsigned char> plan(const PrintObject &object);
++
++// A closed loop made of plain inner wall only: not the outer wall, no overhang or bridge sections.
++bool is_inner_wall(const ExtrusionLoop &loop);
++
++// Multiplies the bead height of the entity (and of whatever it holds) by ``factor``. The volume per mm follows the
++// height, the width grows by what the flatter ends of the bead take, so a stack of beads keeps the line spacing.
++void thicken(ExtrusionEntity &entity, double factor);
++
++} // namespace CombineInterior
++} // namespace Slic3r
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index c2aa573e..a9c734f5 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1008,6 +1008,9 @@ static std::vector<std::string> s_Preset_print_options{
+     "wall_loops",
+     "alternate_extra_wall",
+     "brick_layers",
++    "combine_interior",
++    "combine_interior_height",
++    "combine_inner_walls",
+     "z_warp_field",
+     "z_skin_paths",
+     "slice_closing_radius",
+diff --git a/src/libslic3r/Print.cpp b/src/libslic3r/Print.cpp
+index 032f34ce..1dbf3850 100644
+--- a/src/libslic3r/Print.cpp
++++ b/src/libslic3r/Print.cpp
+@@ -1404,6 +1404,28 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons*
+             return refuse(L("it reaches above the printable height."));
+     }
+ 
++    for (const PrintObject *object : m_objects)
++        for (size_t i = 0; i < object->num_printing_regions(); ++i) {
++            const PrintRegionConfig &region = object->printing_region(i).config();
++            if (!region.combine_interior)
++                continue;
++            double nozzle = 1e9;
++            for (double d : m_config.nozzle_diameter.values)
++                nozzle = std::min(nozzle, d);
++            if (extruders.size() > 1)
++                return {L("Combining interior layers supports a single filament only."), object, "combine_interior"};
++            if (m_config.spiral_mode)
++                return {L("Combining interior layers does not work with spiral vase mode."), object, "combine_interior"};
++            if (region.zaa_enabled)
++                return {L("Combining interior layers does not work with Z contouring."), object, "combine_interior"};
++            if (region.brick_layers)
++                return {L("Combining interior layers does not work with brick layers."), object, "combine_interior"};
++            if (!m_config.z_warp_field.value.empty())
++                return {L("Combining interior layers does not work with curved layers."), object, "combine_interior"};
++            if (region.combine_interior_height > nozzle + EPSILON)
++                return {L("The combined interior layers cannot be taller than the nozzle."), object, "combine_interior_height"};
++        }
++
+     if (m_config.spiral_mode) {
+         size_t total_copies_count = 0;
+         for (const PrintObject* object : m_objects)
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index c943cfb8..4969525f 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -5089,6 +5089,34 @@ void PrintConfigDef::init_fff_params()
+     def->mode = comDevelop;
+     def->set_default_value(new ConfigOptionString(""));
+ 
++    def = this->add("combine_interior", coBool);
++    def->label = L("Combine interior layers (experimental)");
++    def->category = L("Strength");
++    def->tooltip = L("Prints the inner walls and the sparse infill in thicker layers, a few of the normal layers at a time, "
++                     "while the outer wall keeps the fine layer height. Only where the layers in a group have the same "
++                     "outline and nothing solid in them; the layers around top and bottom surfaces stay as they are. "
++                     "Not combined with spiral vase, Z contouring, curved layers or brick layers; one filament only.");
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionBool(false));
++
++    def = this->add("combine_interior_height", coFloat);
++    def->label = L("Interior layer height");
++    def->category = L("Strength");
++    def->tooltip = L("The height of the combined interior layers: as many whole normal layers as fit in it, two or more. "
++                     "It cannot be taller than the nozzle. 0 means two layers.");
++    def->sidetext = L("mm");
++    def->min = 0;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(0.));
++
++    def = this->add("combine_inner_walls", coBool);
++    def->label = L("Include inner walls");
++    def->category = L("Strength");
++    def->tooltip = L("Combine the inner walls too. Off keeps every wall on every layer and combines only "
++                     "the sparse infill.");
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionBool(true));
++
+     def = this->add("post_process", coStrings);
+     def->label = L("Post-processing Scripts");
+     def->tooltip = L("If you want to process the output G-code through custom scripts, "
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index aa337d59..ee644ffb 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1164,6 +1164,9 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionInt, wall_loops))
+     ((ConfigOptionBool, alternate_extra_wall))
+     ((ConfigOptionBool, brick_layers))
++    ((ConfigOptionBool, combine_interior))
++    ((ConfigOptionFloat, combine_interior_height))
++    ((ConfigOptionBool, combine_inner_walls))
+     ((ConfigOptionFloat, minimum_sparse_infill_area))
+     ((ConfigOptionInt, internal_solid_filament_id))
+     ((ConfigOptionInt, top_surface_filament_id))
+diff --git a/src/libslic3r/PrintObject.cpp b/src/libslic3r/PrintObject.cpp
+index 5298e670..08c6e694 100644
+--- a/src/libslic3r/PrintObject.cpp
++++ b/src/libslic3r/PrintObject.cpp
+@@ -1447,7 +1447,10 @@ bool PrintObject::invalidate_state_by_config_options(
+             || opt_key == "filament_flow_ratio"
+             || opt_key == "scarf_joint_flow_ratio"
+             || opt_key == "spiral_starting_flow_ratio"
+-            || opt_key == "spiral_finishing_flow_ratio") {
++            || opt_key == "spiral_finishing_flow_ratio"
++            || opt_key == "combine_interior"
++            || opt_key == "combine_interior_height"
++            || opt_key == "combine_inner_walls") {
+             invalidated |= m_print->invalidate_step(psGCodeExport);
+         } else if (
+                opt_key == "flush_into_infill"

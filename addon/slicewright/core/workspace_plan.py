@@ -129,6 +129,8 @@ LAYOUT: tuple[Split, ...] = (
     Split("right", HORIZONTAL, 0.86, "settings", "outliner"),
 )
 AREA_TYPES = {"viewport": "VIEW_3D", "info": "INFO", "outliner": "OUTLINER", "settings": "PROPERTIES"}
+# The outliner leaves out what is never printed; the viewport's filters are ``preview_model.SCENERY_FILTERS``.
+OUTLINER_HIDDEN = ("use_filter_object_camera", "use_filter_object_light")
 
 
 def final_keys(layout: Sequence[Split] = LAYOUT) -> set[str]:

@@ -22,6 +22,9 @@ _GROUPS = {
     ],
     ("process", "Strength"): [
         ("infill_combination", "bool", "0", {}),
+        ("combine_interior", "bool", "0", {"mode": "advanced", "scope": "region"}),
+        ("combine_interior_height", "float", "0", {"min": 0, "mode": "advanced", "scope": "region"}),
+        ("combine_inner_walls", "bool", "1", {"mode": "advanced", "scope": "region"}),
         ("fill_multiline", "int", "1", {"min": 1, "max": 5}),
         ("infill_direction", "float", "45", {"min": 0, "max": 360}),
         ("minimum_sparse_infill_area", "float", "15", {"min": 0}),

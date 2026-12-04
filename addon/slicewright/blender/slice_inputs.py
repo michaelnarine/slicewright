@@ -136,9 +136,11 @@ _shaped: dict = {}          # the last curved-layer or skin preparation: stalene
 
 SKIN_PROCESS_KEYS = ("layer_height", "initial_layer_print_height", "top_surface_line_width", "line_width")
 SKIN_PRINTER_KEYS = ("nozzle_height", "nozzle_diameter", "extruder_clearance_radius")
+SKIN_IRONING_KEYS = ("ironing_flow", "ironing_spacing")
+SKIN_IRONING_FILAMENT_KEYS = ("filament_ironing_flow", "filament_ironing_spacing")
 
 
-def shaped(sw, printer: dict, process: dict, objects: list):
+def shaped(sw, printer: dict, process: dict, filaments: list[dict], objects: list):
     """What curved layers or the non-planar top skin make of the request (``relief.Applied`` or ``skin.Applied``), or
     ``None`` when both are off. Raises :class:`InputError` when the plate cannot be sliced that way."""
     if not (sw.curved_layers or sw.top_skin):
@@ -154,9 +156,14 @@ def shaped(sw, printer: dict, process: dict, objects: list):
         run = lambda: relief.apply(process, objects)
     else:
         name, added = "Non-planar top skin", (skin.KEY,)
+        filament = filaments[0] if filaments else {}
+        ironing = ([process.get(k) for k in SKIN_IRONING_KEYS],
+                   [filament.get(k) for k in SKIN_IRONING_FILAMENT_KEYS],
+                   round(sw.skin_iron_transition, 3)) if sw.skin_ironing else None
         settings = str((sw.skin_layers, [process.get(k) for k in SKIN_PROCESS_KEYS],
-                        [printer.get(k) for k in SKIN_PRINTER_KEYS]))
-        run = lambda: skin.apply(printer, process, objects, sw.skin_layers)
+                        [printer.get(k) for k in SKIN_PRINTER_KEYS], ironing))
+        run = lambda: skin.apply(printer, process, objects, sw.skin_layers, iron=sw.skin_ironing, filament=filament,
+                                 transition=round(sw.skin_iron_transition, 3))
     key = (name, tuple(o.key for o in objects), settings)
     if _shaped.get("key") != key:
         try:
@@ -177,7 +184,7 @@ def build_request(context, threads: int = 0) -> SliceRequest:
     extraction = extract.check_plate(context)
     objects, issues = extraction.objects, list(extraction.issues)
     keys = preset_keys(scene.slicewright, printer, process, filaments)
-    changed = shaped(scene.slicewright, printer, process, objects) if objects else None
+    changed = shaped(scene.slicewright, printer, process, filaments, objects) if objects else None
     if changed is not None:
         process, objects = changed.process, changed.objects
         code = "curved_layers" if scene.slicewright.curved_layers else "top_skin"

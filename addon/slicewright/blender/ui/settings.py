@@ -17,6 +17,7 @@ from ...core import config_codec as cc
 from ...core import settings_layout as sl
 from ...core import settings_view as sv
 from ...core import text as core_text
+from ...core import combine_interior as ci
 from ...core.config_codec import split_vector
 from ...names import PACKAGE_ID, TAB_NAME, panel_order
 from ..labels import draw_wrapped
@@ -205,7 +206,50 @@ def draw_extruder_count(layout, cfg, keys: list[str], **kw) -> None:
         draw_key(layout, cfg, key, **kw)
 
 
-CUSTOM_DRAWERS = {"bed_shape": draw_bed_shape, "extruder_count": draw_extruder_count}
+def _first_number(cfg, key: str, fallback: float = 0.0) -> float:
+    """``key`` of ``cfg`` as a number: the first entry of a list value, ``fallback`` when missing or not a number."""
+    value = getattr(cfg, key, None) if cfg is not None else None
+    if isinstance(value, str):
+        value = (split_vector("floats", value) or [""])[0]
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def draw_combine_interior(layout, cfg, keys: list[str], **kw) -> None:
+    """Combine interior layers: the switch, then (when on) the heights that suit this nozzle and layer height as buttons, the
+    exact value, a line on what it does, and whether the inner walls are thick too."""
+    if "combine_interior" in keys:
+        draw_key(layout, cfg, "combine_interior", **kw)
+    if not getattr(cfg, "combine_interior", False):
+        return
+    scene = getattr(bpy.context, "scene", None)
+    printer = getattr(getattr(scene, "slicewright", None), "printer_edits", None)
+    nozzle, layer = _first_number(printer, "nozzle_diameter"), _first_number(cfg, "layer_height")
+    value = _first_number(cfg, "combine_interior_height")
+    if "combine_interior_height" in keys:
+        options = ci.heights(nozzle, layer)
+        current = ci.chosen(value, nozzle, layer)
+        if options:
+            box = layout.column(align=True)
+            box.label(text=f"Interior layer height (mm), {nozzle:g} mm nozzle, {layer:g} mm layers")
+            for start in range(0, len(options), 4):
+                row = box.row(align=True)
+                for option in options[start:start + 4]:
+                    picked = current is not None and current.layers == option.layers
+                    op = row.operator(f"{PACKAGE_ID}.combine_interior_height", text=option.label, depress=picked,
+                                      icon="NONE" if option.comfortable else "ERROR")
+                    op.value = option.mm
+        draw_key(layout, cfg, "combine_interior_height", **kw)
+        text, problem = ci.status(value, nozzle, layer)
+        draw_wrapped(layout, text, icon="ERROR" if problem else "INFO")
+    if "combine_inner_walls" in keys:
+        draw_key(layout, cfg, "combine_inner_walls", **kw)
+
+
+CUSTOM_DRAWERS = {"bed_shape": draw_bed_shape, "extruder_count": draw_extruder_count,
+                  "combine_interior": draw_combine_interior}
 
 
 def rule_state(cfg, role: str, override: bool, preset_id: str) -> RowState:

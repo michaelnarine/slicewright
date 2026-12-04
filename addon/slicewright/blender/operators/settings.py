@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import bpy
-from bpy.props import EnumProperty, StringProperty
+from bpy.props import EnumProperty, FloatProperty, StringProperty
 
 from ...core import config_codec as cc
 from ...core import settings_view as sv
@@ -98,5 +98,26 @@ class SLICEWRIGHT_OT_settings_filter_clear(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class SLICEWRIGHT_OT_combine_interior_height(bpy.types.Operator):
+    bl_idname = f"{PACKAGE_ID}.combine_interior_height"
+    bl_label = "Interior Layer Height"
+    bl_description = "Print the inner walls and the sparse infill in layers this thick"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    value: FloatProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    @classmethod
+    def description(cls, context, properties):
+        return f"Print the inner walls and the sparse infill in {properties.value:.2f} mm layers"
+
+    def execute(self, context):
+        pg = context.scene.slicewright
+        cfg, _override, _preset = settings.buffer_for(pg, pg.settings_role)
+        if cfg is None or "combine_interior_height" not in cfg.bl_rna.properties:
+            return {"CANCELLED"}
+        cfg.combine_interior_height = self.value
+        return {"FINISHED"}
+
+
 classes = (SLICEWRIGHT_OT_settings_override, SLICEWRIGHT_OT_settings_section, SLICEWRIGHT_OT_settings_favourite,
-           SLICEWRIGHT_OT_settings_filter_clear)
+           SLICEWRIGHT_OT_settings_filter_clear, SLICEWRIGHT_OT_combine_interior_height)

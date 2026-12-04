@@ -30,6 +30,15 @@ def filters_on():
     return [sp.show_object_viewport_mesh for sp in view_spaces()]
 
 
+def recorded_mesh(mv):
+    return {k for k in mv._record if k.endswith("show_object_viewport_mesh")}
+
+
+def scenery_on(spaces=None):
+    return [bool(getattr(sp, p)) for sp in (spaces or view_spaces())
+            for p in ("show_object_viewport_camera", "show_object_viewport_light")]
+
+
 def object_state():
     return [(o.name, o.hide_get(), o.hide_viewport, o.hide_render, o.hide_select, o.display_type, o.select_get())
             for o in bpy.data.objects]
@@ -84,7 +93,7 @@ class ModelVisibilityTests(ModeBase):
         sp = view_spaces()[0]
         sp.show_object_viewport_mesh = False                                      # the user's own choice
         self.slice()
-        self.assertEqual(self.mv._record, set())
+        self.assertEqual(recorded_mesh(self.mv), set())
         bpy.ops.slicewright.mode_prepare()
         self.assertFalse(sp.show_object_viewport_mesh)
         self.assertEqual(self.sw.preview.model_record, "")
@@ -153,9 +162,11 @@ class ModelVisibilityTests(ModeBase):
         bpy.data.objects.remove(self.cube, do_unlink=True)
         bpy.context.view_layer.update()
         self.mv.sync()
-        self.assertEqual(self.mv.desired(self.scene), (True, ()))                 # no plate types left: nothing to hide
+        self.assertEqual(self.mv.desired(self.scene),                            # no plate types left: only scenery
+                         (True, tuple(sorted(self.mv.pm.SCENERY_FILTERS.values()))))
         self.assertTrue(all(filters_on()))                                        # and what we hid is back
-        self.assertEqual(self.sw.preview.model_record, "")
+        self.assertEqual(recorded_mesh(self.mv), set())
+        self.assertNotIn("viewport_mesh", self.sw.preview.model_record)
 
     def test_a_new_type_added_while_hiding_is_hidden_too_and_comes_back(self):
         self.slice()
@@ -203,6 +214,43 @@ class ModelVisibilityTests(ModeBase):
         self.assertTrue(copy.show_object_viewport_mesh)
         self.assertFalse(users.show_object_viewport_mesh)
         users.show_object_viewport_mesh = True
+
+    def test_preview_hides_cameras_and_lights_whatever_the_model_option(self):
+        self.assertTrue(all(scenery_on()))
+        self.slice()
+        for model in ("HIDDEN", "GHOST", "SHOWN"):
+            self.sw.preview.model_display = model
+            self.assertFalse(any(scenery_on()), model)
+        bpy.ops.slicewright.mode_prepare()
+        self.assertTrue(all(scenery_on()))
+        self.assertEqual(self.sw.preview.model_record, "")
+
+    def test_a_light_the_user_hid_stays_hidden_after_preview(self):
+        sp = view_spaces()[0]
+        sp.show_object_viewport_light = False
+        self.slice()
+        bpy.ops.slicewright.mode_prepare()
+        self.assertFalse(sp.show_object_viewport_light)
+        self.assertTrue(sp.show_object_viewport_camera)
+
+    def test_the_slicer_workspace_keeps_its_scenery_off_after_preview(self):
+        """A workspace added while previewing copies our switched-off filters; ``declutter`` makes them its own."""
+        from slicewright.blender import workspace
+        self.slice()
+        self.assertEqual(bpy.ops.slicewright.workspace_add(), {"FINISHED"})
+        ours = workspace.find()
+        spaces = [sp for s in ours.screens for a in s.areas if a.type == "VIEW_3D" for sp in a.spaces
+                  if sp.type == "VIEW_3D"]
+        outliner = next(a.spaces.active for s in ours.screens for a in s.areas if a.type == "OUTLINER")
+        self.assertTrue(spaces)
+        for sp in spaces:                                      # what the window build does to the new viewport
+            workspace.declutter(sp, outliner)
+        self.assertFalse(outliner.use_filter_object_camera or outliner.use_filter_object_light)
+        self.mv.sync()
+        bpy.ops.slicewright.mode_prepare()
+        self.assertFalse(any(scenery_on(spaces)))
+        self.assertTrue(all(scenery_on()))                     # the user's own view has them back
+        self.assertTrue(all(sp.show_object_viewport_mesh for sp in spaces))
 
     def test_a_second_view_opened_in_preview_is_hidden_on_the_next_sync(self):
         self.slice()
