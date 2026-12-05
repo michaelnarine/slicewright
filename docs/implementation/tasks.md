@@ -35,7 +35,7 @@ Options to settle: text, font, size, position on the XY plane, layer (default 2)
 
 ### Lattice and conical support types
 
-Added 2026-11-24 at the owner's request. The terms "lattice support" and "conical support" are the owner's; they are not names of Orca v2.4.2 settings as far as I know, so **ask the owner what they have in mind (and for a reference or example) before building**. Do not guess.
+Added 2026-11-24 at the owner's request. **Answered 2026-12-04; design in [05-lattice-conical-supports.md](../design/05-lattice-conical-supports.md).** Lattice = resin-style posts, X braces and thin tips, built in the engine as a new support style on organic tree support (patch 0023, next); tips stop a small gap below the part by default. Conical = struts printed on tilted layers so they can lean further (patch 0024, design only, waits for a lattice print test and toolhead measurements). The notes below are from before the owner's answer.
 
 What the engine offers today (Orca v2.4.2, passed through as settings): `support_type` normal(auto/manual) or tree(auto/manual); style `default`, `grid`, `snug`, `tree_slim`, `tree_strong`, `tree_hybrid`, `tree_organic`; base pattern `default`, `rectilinear`, `rectilinear-grid`, `honeycomb`, `lightning`, `hollow` (and interface patterns). Support painting (enforcers and blockers) exists in the add-on's paint tools.
 
@@ -46,6 +46,10 @@ Likely readings to check with the owner:
 - **Conical:** supports with cone-shaped tips or tapering columns (small contact point, wide base), as in tree/organic supports or resin-style cone supports; or a conical body that widens toward the build plate for stability.
 
 Routes: (a) expose any matching style or pattern the engine already has and label it clearly (cheap); (b) generate the support as editable Blender geometry (cones, struts, lattices) that is added to the plate as support-role volumes (needs the engine's reserved `add_volume` or support-enforcer meshes; the stress-infill research found infill-only modifier volumes need `add_volume`); (c) patch Orca's support generator (an engine patch under `engine/patches/orca`; heavy, AGPL-side only). Also decide: automatic generation vs user-placed supports, interface layers and Z gap, removal tests, and a printed comparison against tree supports on the P2S and A1 mini. Related: arc overhangs, non-planar.
+
+### Lattice supports (2026-12-05)
+
+Built (engine patch `0023-lattice-supports.patch`, design 05): Support > Style "Lattice (experimental)" with tree supports, group "Lattice supports". **Not print tested.** To do: print the 25 mm tee (or a mushroom) on the P2S, lattice vs organic (time, filament, removal, underside); strut diameters 0.8 / 1.0 / 1.2 mm; the extra travel and retraction time (77 vs 55 min on the test tee); then conical supports (design 05 section 3, needs toolhead measurements).
 
 ### Arc overhangs (supportless horizontal features)
 

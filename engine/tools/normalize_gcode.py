@@ -38,6 +38,9 @@ CONFIG_KNOWN_DIFFERENCES: dict[str, str] = {
     "combine_interior": "our own option (patch 0022), off here: official Orca does not have it",
     "combine_interior_height": "our own option (patch 0022), off here: official Orca does not have it",
     "combine_inner_walls": "our own option (patch 0022), off here: official Orca does not have it",
+    **{k: "our own option (patch 0023), unused here: official Orca does not have it" for k in (
+        "lattice_base_diameter", "lattice_base_height", "lattice_bracing", "lattice_max_angle", "lattice_post_diameter",
+        "lattice_spacing", "lattice_strut_diameter", "lattice_tip_diameter", "lattice_tip_spacing")},
     "thumbnails": "list separator spacing (', ' vs ',') in the serialized value",
 }
 _CONFIG_LINE = re.compile(r"^; ([A-Za-z0-9_]+) = ")

@@ -170,6 +170,9 @@ RULES: tuple[Rule, ...] = (
     _r("support", "support_ironing_pattern support_ironing_flow support_ironing_spacing",
        visible=_support_ironing),
     _r("support", "max_bridge_length", visible=_is_tree),
+    _r("support", "lattice_spacing lattice_tip_spacing lattice_max_angle lattice_post_diameter lattice_strut_diameter "
+                  "lattice_tip_diameter lattice_bracing lattice_base_diameter lattice_base_height",
+       visible=lambda c: _is_tree(c) and c.s("support_style") == "lattice"),
     _r("support", "bridge_no_support", visible=lambda c: not _is_tree(c)),
     _r("support", "raft_contact_distance", visible=lambda c: c.n("raft_layers") > 0),
     _r("support", "raft_first_layer_density", enabled=_have_support),

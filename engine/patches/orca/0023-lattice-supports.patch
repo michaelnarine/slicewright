@@ -1,0 +1,828 @@
+From: Michael Narine <michael@verita-ai.com>
+Date: Sat, 5 Dec 2026 12:30:00 -0500
+Subject: [PATCH] Lattice supports: resin-style posts, braces and thin tips on the organic tree pipeline
+
+A new support_style value, lattice, for the tree support types. It runs Orca's organic tree support up to the tips
+(overhang detection, painting, collision volumes, roofs and Z gaps from generate_initial_areas) and then, instead of
+growing branches, keeps at most one tip per cube of lattice_tip_spacing and joins each tip with a straight strut, no
+steeper than lattice_max_angle from vertical, to the nearest post of a square grid (lattice_spacing, centred on the
+object) that it can reach without touching the part; a tip that cannot reach one gets its own post. Posts run
+straight down to the bed, widening into a cone foot, or stop on the part with the bottom Z gap. Neighbouring grid
+posts are braced with diagonals at the same angle (crossed, zigzag or none). Every strut is a closed tube mesh sliced
+at the support layers like organic branches, so roofs, bottom contacts and tool paths are organic's. New object
+options: lattice_spacing, lattice_tip_spacing, lattice_max_angle, lattice_post_diameter, lattice_strut_diameter,
+lattice_tip_diameter, lattice_bracing, lattice_base_diameter, lattice_base_height; Print::validate refuses a tip
+thinner than the support line and struts or posts thinner than what they carry.
+
+Purpose: Offer light, resin-style lattice supports that leave small marks on the part.
+Not tested on a printer. G-code is unchanged for every other support style.
+SPDX-License-Identifier: AGPL-3.0-only
+Upstream-Status: Pending
+Orca-Base: v2.4.2
+
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index a9c734f5..cb4a4a40 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1278,6 +1278,15 @@ static std::vector<std::string> s_Preset_print_options{
+     "tree_support_branch_distance_organic",
+     "tree_support_branch_diameter_organic",
+     "tree_support_branch_angle_organic",
++    "lattice_spacing",
++    "lattice_max_angle",
++    "lattice_tip_spacing",
++    "lattice_post_diameter",
++    "lattice_strut_diameter",
++    "lattice_tip_diameter",
++    "lattice_bracing",
++    "lattice_base_diameter",
++    "lattice_base_height",
+     "hole_to_polyhole",
+     "hole_to_polyhole_threshold",
+     "hole_to_polyhole_twisted",
+diff --git a/src/libslic3r/Print.cpp b/src/libslic3r/Print.cpp
+index 1dbf3850..7f216456 100644
+--- a/src/libslic3r/Print.cpp
++++ b/src/libslic3r/Print.cpp
+@@ -1499,7 +1499,7 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons*
+     // Custom layering is not allowed for tree supports as of now.
+     for (size_t print_object_idx = 0; print_object_idx < m_objects.size(); ++ print_object_idx)
+         if (const PrintObject &print_object = *m_objects[print_object_idx];
+-            print_object.has_support_material() && is_tree(print_object.config().support_type.value) && (print_object.config().support_style.value == smsTreeOrganic || 
++            print_object.has_support_material() && is_tree(print_object.config().support_type.value) && (print_object.config().support_style.value == smsTreeOrganic || print_object.config().support_style.value == smsTreeLattice ||
+                 // Orca: use organic as default
+                 print_object.config().support_style.value == smsDefault) &&
+             print_object.model_object()->has_custom_layering()) {
+@@ -1703,6 +1703,15 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons*
+                             return { L("Organic support branch diameter must not be smaller than 2x support material extrusion width."), object, "tree_support_branch_diameter_organic" };
+                         if (object->config().tree_support_branch_diameter_organic < object->config().tree_support_tip_diameter)
+                             return { L("Organic support branch diameter must not be smaller than support tree tip diameter."), object, "tree_support_branch_diameter_organic" };
++                    } else if (object->config().support_style == smsTreeLattice) {
++                        // Slicewright: lattice supports.
++                        const float extrusion_width = support_material_flow(object).width();
++                        if (object->config().lattice_tip_diameter < extrusion_width - EPSILON)
++                            return { L("The lattice tip diameter must not be smaller than the support line width."), object, "lattice_tip_diameter" };
++                        if (object->config().lattice_strut_diameter < object->config().lattice_tip_diameter - EPSILON)
++                            return { L("The lattice strut diameter must not be smaller than the lattice tip diameter."), object, "lattice_strut_diameter" };
++                        if (object->config().lattice_post_diameter < object->config().lattice_strut_diameter - EPSILON)
++                            return { L("The lattice post diameter must not be smaller than the lattice strut diameter."), object, "lattice_post_diameter" };
+                     }
+                 } else if (object->config().support_base_pattern == SupportMaterialPattern::smpLightning && warning) {
+                     // Orca: check if the Lightning base pattern selected
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index 4969525f..caa5f63e 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -328,7 +328,8 @@ static t_config_enum_values s_keys_map_SupportMaterialStyle {
+     { "organic",        smsTreeOrganic },
+     { "tree_slim",      smsTreeSlim },
+     { "tree_strong",    smsTreeStrong },
+-    { "tree_hybrid",    smsTreeHybrid }
++    { "tree_hybrid",    smsTreeHybrid },
++    { "lattice",        smsTreeLattice }
+ };
+ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportMaterialStyle)
+ 
+@@ -341,6 +342,13 @@ static t_config_enum_values s_keys_map_SupportMaterialInterfacePattern {
+ };
+ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportMaterialInterfacePattern)
+ 
++static t_config_enum_values s_keys_map_LatticeBracing {
++    { "x",      lbX },
++    { "zigzag", lbZigzag },
++    { "none",   lbNone }
++};
++CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(LatticeBracing)
++
+ static t_config_enum_values s_keys_map_SupportType{
+     { "normal(auto)",   stNormalAuto },
+     { "tree(auto)", stTreeAuto },
+@@ -6421,6 +6429,7 @@ void PrintConfigDef::init_fff_params()
+     def->enum_values.push_back("tree_slim");
+     def->enum_values.push_back("tree_strong");
+     def->enum_values.push_back("tree_hybrid");
++    def->enum_values.push_back("lattice");
+     def->enum_labels.push_back(L("Default (Grid/Organic)"));
+     def->enum_labels.push_back(L("Grid"));
+     def->enum_labels.push_back(L("Snug"));
+@@ -6428,6 +6437,7 @@ void PrintConfigDef::init_fff_params()
+     def->enum_labels.push_back(L("Tree Slim"));
+     def->enum_labels.push_back(L("Tree Strong"));
+     def->enum_labels.push_back(L("Tree Hybrid"));
++    def->enum_labels.push_back(L("Lattice (experimental)"));
+ 
+     def->mode = comAdvanced;
+     def->set_default_value(new ConfigOptionEnum<SupportMaterialStyle>(smsDefault));
+@@ -6486,6 +6496,106 @@ void PrintConfigDef::init_fff_params()
+     def->mode = comAdvanced;
+     def->set_default_value(new ConfigOptionFloat(40.));
+ 
++    // Slicewright: lattice supports (support_style "lattice", tree support types only).
++    def = this->add("lattice_spacing", coFloat);
++    def->label = L("Lattice post spacing");
++    def->category = L("Support");
++    def->tooltip = L("Distance between the posts of a lattice support. The posts stand on a square grid; "
++                     "the tips lean over to the nearest post they can reach.");
++    def->sidetext = L("mm");
++    def->min = 2;
++    def->max = 50;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(6.));
++
++    def = this->add("lattice_tip_spacing", coFloat);
++    def->label = L("Lattice tip spacing");
++    def->category = L("Support");
++    def->tooltip = L("Distance between the tips of a lattice support under the part: one tip at most in each cube "
++                     "of this size.");
++    def->sidetext = L("mm");
++    def->min = 0.5;
++    def->max = 20;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(3.));
++
++    def = this->add("lattice_max_angle", coFloat);
++    def->label = L("Lattice strut angle");
++    def->category = L("Support");
++    def->tooltip = L("The largest angle from vertical for the struts that lean: the tip struts and the braces. "
++                     "A larger angle reaches further but may sag.");
++    def->sidetext = u8"°";	// degrees, don't need translation
++    def->min = 10;
++    def->max = 60;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(40.));
++
++    def = this->add("lattice_post_diameter", coFloat);
++    def->label = L("Lattice post diameter");
++    def->category = L("Support");
++    def->tooltip = L("Diameter of the vertical posts of a lattice support.");
++    def->sidetext = L("mm");
++    def->min = 0.4;
++    def->max = 10;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(1.6));
++
++    def = this->add("lattice_strut_diameter", coFloat);
++    def->label = L("Lattice strut diameter");
++    def->category = L("Support");
++    def->tooltip = L("Diameter of the braces between posts and of the struts that lead to the tips.");
++    def->sidetext = L("mm");
++    def->min = 0.4;
++    def->max = 10;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(1.0));
++
++    def = this->add("lattice_tip_diameter", coFloat);
++    def->label = L("Lattice tip diameter");
++    def->category = L("Support");
++    def->tooltip = L("Diameter of a lattice tip where it meets the part. The strut narrows to it over its last 2 mm. "
++                     "The gap to the part is the top Z distance.");
++    def->sidetext = L("mm");
++    def->min = 0.2;
++    def->max = 5;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(0.8));
++
++    def = this->add("lattice_bracing", coEnum);
++    def->label = L("Lattice bracing");
++    def->category = L("Support");
++    def->tooltip = L("Diagonal braces between neighbouring posts: crossed, one diagonal per bay, or none.");
++    def->enum_keys_map = &ConfigOptionEnum<LatticeBracing>::get_enum_values();
++    def->enum_values.push_back("x");
++    def->enum_values.push_back("zigzag");
++    def->enum_values.push_back("none");
++    def->enum_labels.push_back(L("Crossed"));
++    def->enum_labels.push_back(L("Zigzag"));
++    def->enum_labels.push_back(L("None"));
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionEnum<LatticeBracing>(lbX));
++
++    def = this->add("lattice_base_diameter", coFloat);
++    def->label = L("Lattice foot diameter");
++    def->category = L("Support");
++    def->tooltip = L("Posts that stand on the plate widen to this diameter at the bottom. "
++                     "0 or less than the post diameter turns the foot off.");
++    def->sidetext = L("mm");
++    def->min = 0;
++    def->max = 20;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(4.));
++
++    def = this->add("lattice_base_height", coFloat);
++    def->label = L("Lattice foot height");
++    def->category = L("Support");
++    def->tooltip = L("Height over which a post narrows from the foot diameter to the post diameter.");
++    def->sidetext = L("mm");
++    def->min = 0;
++    def->max = 20;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(2.));
++
+     def = this->add("tree_support_angle_slow", coFloat);
+     def->label = L("Preferred Branch Angle");
+     def->category = L("Support");
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index ee644ffb..12f24d6d 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -178,6 +178,13 @@ enum SupportMaterialPattern {
+ 
+ enum SupportMaterialStyle {
+     smsDefault, smsGrid, smsSnug, smsTreeOrganic, smsTreeSlim, smsTreeStrong, smsTreeHybrid,
++    // Slicewright: resin-style posts, braces and thin tips, on the organic tree pipeline.
++    smsTreeLattice,
++};
++
++// Slicewright: diagonal braces between lattice support posts.
++enum LatticeBracing {
++    lbX, lbZigzag, lbNone,
+ };
+ 
+ enum LongRectrationLevel
+@@ -531,6 +538,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SlicingMode)
+ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportMaterialPattern)
+ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportMaterialStyle)
+ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportMaterialInterfacePattern)
++CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LatticeBracing)
+ // BBS
+ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportType)
+ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamPosition)
+@@ -1035,6 +1043,15 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionPercent,            tree_support_top_rate))
+     ((ConfigOptionFloat,              tree_support_branch_diameter_organic))
+     ((ConfigOptionFloat,              tree_support_branch_angle_organic))
++    ((ConfigOptionFloat,              lattice_spacing))
++    ((ConfigOptionFloat,              lattice_max_angle))
++    ((ConfigOptionFloat,              lattice_tip_spacing))
++    ((ConfigOptionFloat,              lattice_post_diameter))
++    ((ConfigOptionFloat,              lattice_strut_diameter))
++    ((ConfigOptionFloat,              lattice_tip_diameter))
++    ((ConfigOptionEnum<LatticeBracing>, lattice_bracing))
++    ((ConfigOptionFloat,              lattice_base_diameter))
++    ((ConfigOptionFloat,              lattice_base_height))
+     ((ConfigOptionEnum<GapFillTarget>,gap_fill_target))
+     ((ConfigOptionFloat,              min_length_factor))
+ 
+diff --git a/src/libslic3r/PrintObject.cpp b/src/libslic3r/PrintObject.cpp
+index 08c6e694..39a9a79d 100644
+--- a/src/libslic3r/PrintObject.cpp
++++ b/src/libslic3r/PrintObject.cpp
+@@ -1260,6 +1260,15 @@ bool PrintObject::invalidate_state_by_config_options(
+             || opt_key == "tree_support_branch_diameter_angle"
+             || opt_key == "tree_support_branch_angle"
+             || opt_key == "tree_support_branch_angle_organic"
++            || opt_key == "lattice_spacing"
++            || opt_key == "lattice_max_angle"
++            || opt_key == "lattice_tip_spacing"
++            || opt_key == "lattice_post_diameter"
++            || opt_key == "lattice_strut_diameter"
++            || opt_key == "lattice_tip_diameter"
++            || opt_key == "lattice_bracing"
++            || opt_key == "lattice_base_diameter"
++            || opt_key == "lattice_base_height"
+             || opt_key == "tree_support_angle_slow"
+             || opt_key == "tree_support_wall_count") {
+             steps.emplace_back(posSupportMaterial);
+diff --git a/src/libslic3r/Support/SupportCommon.cpp b/src/libslic3r/Support/SupportCommon.cpp
+index eaf5159d..85c32e18 100644
+--- a/src/libslic3r/Support/SupportCommon.cpp
++++ b/src/libslic3r/Support/SupportCommon.cpp
+@@ -1621,7 +1621,8 @@ void generate_support_toolpaths(
+             // This layer is a raft contact layer. Any contact polygons at this layer are raft contacts.
+             bool raft_layer = slicing_params.interface_raft_layers && top_contact_layer.layer && is_approx(top_contact_layer.layer->print_z, slicing_params.raft_contact_top_z);
+             // ORCA: Organic tree uses projected contacts to build the interface stack; avoid extra bottom-contact extrusion.
+-            const bool organic_tree = support_params.support_style == SupportMaterialStyle::smsTreeOrganic;
++            const bool organic_tree = support_params.support_style == SupportMaterialStyle::smsTreeOrganic ||
++                                      support_params.support_style == SupportMaterialStyle::smsTreeLattice;
+             if (config.support_interface_top_layers == 0) {
+                 // If no top interface layers were requested, we treat the contact layer exactly as a generic base layer.
+                 // Don't merge the raft contact layer though.
+@@ -1788,7 +1789,8 @@ void generate_support_toolpaths(
+                     filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
+                     sheath  = true;
+                     no_sort = true;
+-                } else if (support_params.support_style == SupportMaterialStyle::smsTreeOrganic &&
++                } else if ((support_params.support_style == SupportMaterialStyle::smsTreeOrganic ||
++                            support_params.support_style == SupportMaterialStyle::smsTreeLattice) &&
+                            (config.support_base_pattern == smpNone || config.support_base_pattern == smpDefault)) {
+                     // Orca: A special case for the hollow Organic supports
+                     // Orca: If the tree supports are too tall, use a double wall to make it stronger
+diff --git a/src/libslic3r/Support/SupportMaterial.cpp b/src/libslic3r/Support/SupportMaterial.cpp
+index cd60489e..95fc1b08 100644
+--- a/src/libslic3r/Support/SupportMaterial.cpp
++++ b/src/libslic3r/Support/SupportMaterial.cpp
+@@ -650,7 +650,7 @@ public:
+         m_support_material_closing_radius(params.support_closing_radius)
+     {
+         if (m_style == smsDefault) m_style = smsGrid;
+-        if (std::set<SupportMaterialStyle>{smsTreeSlim, smsTreeStrong, smsTreeHybrid, smsTreeOrganic}.count(m_style))
++        if (std::set<SupportMaterialStyle>{smsTreeSlim, smsTreeStrong, smsTreeHybrid, smsTreeOrganic, smsTreeLattice}.count(m_style))
+             m_style = smsGrid;
+         switch (m_style) {
+         case smsGrid:
+@@ -747,6 +747,7 @@ public:
+         case smsTreeStrong:
+         case smsTreeHybrid:
+         case smsTreeOrganic:
++        case smsTreeLattice:
+             assert(false);
+             //[[fallthrough]];
+             return Polygons();
+diff --git a/src/libslic3r/Support/SupportParameters.hpp b/src/libslic3r/Support/SupportParameters.hpp
+index 9e099e7d..c9e95009 100644
+--- a/src/libslic3r/Support/SupportParameters.hpp
++++ b/src/libslic3r/Support/SupportParameters.hpp
+@@ -190,7 +190,8 @@ struct SupportParameters {
+         support_style = object_config.support_style;
+         if (support_style != smsDefault) {
+             if ((support_style == smsSnug || support_style == smsGrid) && is_tree(object_config.support_type)) support_style = smsDefault;
+-            if ((support_style == smsTreeSlim || support_style == smsTreeStrong || support_style == smsTreeHybrid || support_style == smsTreeOrganic) &&
++            if ((support_style == smsTreeSlim || support_style == smsTreeStrong || support_style == smsTreeHybrid || support_style == smsTreeOrganic ||
++                 support_style == smsTreeLattice) &&
+                 !is_tree(object_config.support_type))
+                 support_style = smsDefault;
+         }
+diff --git a/src/libslic3r/Support/TreeSupport.cpp b/src/libslic3r/Support/TreeSupport.cpp
+index 0a8cda61..c855362c 100644
+--- a/src/libslic3r/Support/TreeSupport.cpp
++++ b/src/libslic3r/Support/TreeSupport.cpp
+@@ -1725,7 +1725,7 @@ void TreeSupport::generate()
+ {
+     if (!is_tree(m_object_config->support_type.value)) return;
+ 
+-    if (m_support_params.support_style == smsTreeOrganic) {
++    if (m_support_params.support_style == smsTreeOrganic || m_support_params.support_style == smsTreeLattice) {
+         generate_tree_support_3D(*m_object, this, this->throw_on_cancel);
+         return;
+     }
+diff --git a/src/libslic3r/Support/TreeSupport3D.cpp b/src/libslic3r/Support/TreeSupport3D.cpp
+index b5458e82..40b5a30d 100644
+--- a/src/libslic3r/Support/TreeSupport3D.cpp
++++ b/src/libslic3r/Support/TreeSupport3D.cpp
+@@ -3402,6 +3402,442 @@ static void organic_smooth_branches_avoid_collisions(
+  * \param storage The data storage where the mesh data is gotten from and
+  * where the resulting support areas are stored.
+  */
++static void recover_pending_branch_roofs(
++    InterfacePlacer        &interface_placer,
++    const std::vector<const SupportElement*> &branch_path,
++    const LayerIndex        layer_begin,
++    std::vector<Polygons>  &slices);
++
++// Slicewright: lattice supports (support_style "lattice"). The tips placed by generate_initial_areas() are joined by
++// straight struts to posts on a square grid; neighbouring posts are braced diagonally. Every strut is a closed tube
++// mesh sliced at the support layers, the same way organic_draw_branches() slices its branches, so roofs, Z gaps,
++// bottom contacts and tool paths are those of organic supports.
++namespace lattice {
++
++struct Strut {
++    Vec3d                 a;                       // lower end
++    float                 ra;
++    Vec3d                 b;                       // upper end
++    float                 rb;
++    bool                  flat_foot { false };     // a stands on the bed: flat disc instead of a half sphere
++    LayerIndex            min_layer { 0 };         // slice from this layer up (posts resting on the part)
++    LayerIndex            max_layer { std::numeric_limits<LayerIndex>::max() }; // tips: not above the tip layer
++    bool                  bottom_contact { false };
++    const SupportElement *tip { nullptr };
++};
++
++// A tube from a to b, radius ra at a and rb at b, closed by half spheres (or a flat disc at a on the bed).
++static void extrude_strut(const Strut &s, indexed_triangle_set &its)
++{
++    static constexpr const float eps = 0.015f;
++    const Vec3f a = s.a.cast<float>(), b = s.b.cast<float>();
++    const Vec3f n = (b - a).normalized();
++    std::pair<int, int> prev;
++    if (s.flat_foot) {
++        const Vec3f up(0.f, 0.f, 1.f);
++        const Vec3f bottom(a.x(), a.y(), a.z());
++        int ifan = int(its.vertices.size());
++        its.vertices.emplace_back(bottom);
++        prev = discretize_circle(bottom, up, s.ra, eps, its.vertices);
++        triangulate_fan<false>(its, ifan, prev.first, prev.second);
++    } else {
++        float angle_step = 2. * acos(1. - eps / s.ra);
++        auto  nsteps     = std::max(2, int(ceil(M_PI / (2. * angle_step))));
++        angle_step       = M_PI / (2. * nsteps);
++        int ifan = int(its.vertices.size());
++        its.vertices.emplace_back(a - n * s.ra);
++        float angle = angle_step;
++        for (int i = 1; i < nsteps; ++ i, angle += angle_step) {
++            std::pair<int, int> strip = discretize_circle(a - n * s.ra * cos(angle), n, s.ra * sin(angle), eps, its.vertices);
++            if (i == 1)
++                triangulate_fan<false>(its, ifan, strip.first, strip.second);
++            else
++                triangulate_strip(its, prev.first, prev.second, strip.first, strip.second);
++            prev = strip;
++        }
++        std::pair<int, int> equator = discretize_circle(a, n, s.ra, eps, its.vertices);
++        triangulate_strip(its, prev.first, prev.second, equator.first, equator.second);
++        prev = equator;
++    }
++    float angle_step = 2. * acos(1. - eps / s.rb);
++    auto  nsteps     = std::max(2, int(ceil(M_PI / (2. * angle_step))));
++    angle_step       = M_PI / (2. * nsteps);
++    float angle      = float(M_PI / 2.);
++    for (int i = 0; i < nsteps; ++ i, angle -= angle_step) {
++        std::pair<int, int> strip = discretize_circle(b + n * s.rb * cos(angle), n, s.rb * sin(angle), eps, its.vertices);
++        triangulate_strip(its, prev.first, prev.second, strip.first, strip.second);
++        prev = strip;
++    }
++    int ifan = int(its.vertices.size());
++    its.vertices.emplace_back(b + n * s.rb);
++    triangulate_fan<true>(its, ifan, prev.first, prev.second);
++}
++
++// The part's collision area per layer (radius 0, with the XY distance), grown by a strut radius.
++class Clearance {
++public:
++    Clearance(const TreeModelVolumes &volumes, size_t num_layers, const std::vector<coord_t> &radii, std::function<void()> throw_on_cancel)
++        : m_radii(radii), m_areas(radii.size(), std::vector<Polygons>(num_layers)), m_boxes(radii.size(), std::vector<BoundingBox>(num_layers))
++    {
++        tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
++            for (size_t layer = range.begin(); layer < range.end(); ++ layer) {
++                const Polygons &collision = volumes.getCollision(0, LayerIndex(layer), true);
++                for (size_t k = 0; k < m_radii.size(); ++ k) {
++                    m_areas[k][layer] = collision.empty() ? Polygons{} : offset(collision, float(m_radii[k]));
++                    m_boxes[k][layer] = get_extents(m_areas[k][layer]);
++                }
++                throw_on_cancel();
++            }
++        });
++    }
++    // kind: index into the radii given to the constructor.
++    bool hit(size_t kind, LayerIndex layer, const Point &p) const
++    {
++        if (layer < 0 || size_t(layer) >= m_areas[kind].size())
++            return false;
++        const Polygons &area = m_areas[kind][layer];
++        return ! area.empty() && m_boxes[kind][layer].contains(p) && contains(area, p, true);
++    }
++private:
++    std::vector<coord_t>               m_radii;
++    std::vector<std::vector<Polygons>> m_areas;
++    std::vector<std::vector<BoundingBox>> m_boxes;
++};
++
++struct Post {
++    Vec2d      xy;
++    double     top_z      { 0. };
++    LayerIndex bottom     { 0 };      // lowest layer printed
++    bool       on_bed     { true };
++    bool       alive      { true };
++};
++
++struct TipLink {
++    const SupportElement *tip;
++    Vec3d                 p;          // tip point
++    LayerIndex            layer;
++    int                   post { -1 };
++    double                joint_z { 0. };
++};
++
++} // namespace lattice
++
++static void lattice_draw_supports(
++    PrintObject                     &print_object,
++    TreeModelVolumes                &volumes,
++    const TreeSupportSettings       &config,
++    std::vector<SupportElements>    &move_bounds,
++    SupportGeneratorLayersPtr       &bottom_contacts,
++    SupportGeneratorLayersPtr       &top_contacts,
++    InterfacePlacer                 &interface_placer,
++    SupportGeneratorLayersPtr       &intermediate_layers,
++    SupportGeneratorLayerStorage    &layer_storage,
++    std::function<void()>            throw_on_cancel)
++{
++    using namespace lattice;
++    const PrintObjectConfig &cfg            = print_object.config();
++    const SlicingParameters &slicing_params = print_object.slicing_parameters();
++    const LayerIndex         num_layers     = LayerIndex(move_bounds.size());
++    if (num_layers == 0)
++        return;
++
++    const double spacing   = std::max(1., cfg.lattice_spacing.value);
++    const double tan_angle = std::tan(Geometry::deg2rad(std::clamp(cfg.lattice_max_angle.value, 1., 80.)));
++    const float  r_post    = float(0.5 * cfg.lattice_post_diameter.value);
++    const float  r_strut   = float(0.5 * cfg.lattice_strut_diameter.value);
++    const float  r_tip     = float(0.5 * cfg.lattice_tip_diameter.value);
++    const float  r_foot    = float(0.5 * cfg.lattice_base_diameter.value);
++    const double foot_h    = cfg.lattice_base_height.value;
++    const double taper     = 2.;   // tips narrow over their last 2 mm
++    const LatticeBracing bracing = cfg.lattice_bracing.value;
++
++    enum Kind : size_t { kTip = 0, kStrut = 1, kPost = 2 };
++    const Clearance clearance(volumes, size_t(num_layers), { scaled<coord_t>(r_tip), scaled<coord_t>(r_strut), scaled<coord_t>(r_post) }, throw_on_cancel);
++
++    auto z_of        = [&](LayerIndex layer) { return layer_z(slicing_params, config, size_t(layer)); };
++    auto bottom_z_of = [&](LayerIndex layer) { return layer > 0 ? z_of(layer - 1) : 0.; };
++    auto to_point    = [](const Vec3d &p) { return Point(scaled<coord_t>(p.x()), scaled<coord_t>(p.y())); };
++
++    // A straight segment is clear when no layer it crosses has the point inside the grown collision area.
++    // `tip_end`: within `taper` of b the tip radius is used.
++    auto segment_clear = [&](const Vec3d &a, const Vec3d &b, Kind kind, bool tip_end) {
++        const double zlo = std::min(a.z(), b.z()), zhi = std::max(a.z(), b.z());
++        const LayerIndex l0 = std::max<LayerIndex>(0, layer_idx_ceil(slicing_params, config, zlo));
++        const LayerIndex l1 = std::min<LayerIndex>(num_layers - 1, layer_idx_floor(slicing_params, config, zhi));
++        const double len = (b - a).norm();
++        for (LayerIndex l = l0; l <= l1; ++ l) {
++            const double z = z_of(l);
++            const double t = zhi - zlo < EPSILON ? 0. : std::clamp((z - a.z()) / (b.z() - a.z()), 0., 1.);
++            const Vec3d  p = a + (b - a) * t;
++            const Kind   k = tip_end && (1. - t) * len < taper ? kTip : kind;
++            if (clearance.hit(k, l, to_point(p)))
++                return false;
++        }
++        return true;
++    };
++
++    // ### Tips: at most one in each cube of lattice_tip_spacing, the one nearest the cube's centre.
++    const double tip_spacing = std::max(0.5, cfg.lattice_tip_spacing.value);
++    std::map<std::array<int, 3>, std::pair<double, TipLink>> cells;
++    for (const SupportElements &layer : move_bounds)
++        for (const SupportElement &el : layer)
++            if (el.state.result_on_layer_is_set()) {
++                const Vec3d p = to_3d(unscaled<double>(el.state.result_on_layer), z_of(el.state.layer_idx));
++                const Vec3d c = (p / tip_spacing).array().floor();
++                const double d = (p - (c.array() + 0.5).matrix() * tip_spacing).squaredNorm();
++                const std::array<int, 3> key{ int(c.x()), int(c.y()), int(c.z()) };
++                auto it = cells.find(key);
++                if (it == cells.end() || d < it->second.first)
++                    cells[key] = { d, TipLink{ &el, p, el.state.layer_idx } };
++            }
++    std::vector<TipLink> tips;
++    tips.reserve(cells.size());
++    for (auto &[key, cell] : cells)
++        tips.push_back(cell.second);
++
++    // ### Posts on the grid (key i, j) and free posts straight below a tip.
++    std::vector<Post>                          posts;
++    std::map<std::pair<int, int>, int>         grid;
++    auto grid_post = [&](int i, int j) {
++        auto [it, inserted] = grid.emplace(std::make_pair(i, j), int(posts.size()));
++        if (inserted)
++            posts.push_back({ Vec2d(i * spacing, j * spacing) });
++        return it->second;
++    };
++    const double min_joint_z = z_of(0) + (r_foot > r_post ? foot_h : 0.) + r_post;
++
++    for (TipLink &tip : tips) {
++        const Vec2d xy = to_2d(tip.p);
++        const int i0 = int(std::floor(xy.x() / spacing)), j0 = int(std::floor(xy.y() / spacing));
++        std::vector<std::pair<double, std::pair<int, int>>> candidates;
++        for (int di = 0; di < 2; ++ di)
++            for (int dj = 0; dj < 2; ++ dj)
++                candidates.push_back({ (Vec2d((i0 + di) * spacing, (j0 + dj) * spacing) - xy).norm(), { i0 + di, j0 + dj } });
++        std::sort(candidates.begin(), candidates.end());
++        for (const auto &[d, ij] : candidates) {
++            const double joint_z = tip.p.z() - std::max(d / tan_angle, taper);
++            if (joint_z < min_joint_z)
++                continue;
++            const Vec3d joint(ij.first * spacing, ij.second * spacing, joint_z);
++            if (clearance.hit(kPost, layer_idx_floor(slicing_params, config, joint_z), to_point(joint)) ||
++                ! segment_clear(joint, tip.p, kStrut, true))
++                continue;
++            tip.post    = grid_post(ij.first, ij.second);
++            tip.joint_z = joint_z;
++            posts[tip.post].top_z = std::max(posts[tip.post].top_z, joint_z);
++            break;
++        }
++    }
++
++    // A post runs straight down to the bed, or stops on the part (with the bottom Z gap) where the part is below it.
++    auto resolve_post = [&](Post &post) {
++        const Point p = to_point(to_3d(post.xy, 0.));
++        post.on_bed = true;
++        post.bottom = 0;
++        for (LayerIndex l = std::min<LayerIndex>(num_layers - 1, layer_idx_floor(slicing_params, config, post.top_z)); l >= 0; -- l)
++            if (clearance.hit(kPost, l, p)) {
++                post.on_bed = false;
++                post.bottom = l + 1 + LayerIndex(config.z_distance_bottom_layers);
++                break;
++            }
++        post.alive = (post.on_bed || config.support_rests_on_model) && z_of(post.bottom) < post.top_z;
++    };
++    for (Post &post : posts)
++        resolve_post(post);
++
++    // Tips whose post did not work out get a free post straight below them.
++    for (TipLink &tip : tips) {
++        if (tip.post >= 0) {
++            const Post &post = posts[tip.post];
++            if (post.alive && bottom_z_of(post.bottom) < tip.joint_z)
++                continue;
++        }
++        Post post{ to_2d(tip.p) };
++        post.top_z = tip.p.z();
++        resolve_post(post);
++        tip.post    = -1;
++        tip.joint_z = tip.p.z();
++        if (post.alive) {
++            tip.post = int(posts.size());
++            posts.push_back(post);
++        }
++    }
++
++    // ### Struts
++    std::vector<Strut> struts;
++    std::vector<bool>  free_post(posts.size(), true);
++    for (const auto &[ij, idx] : grid)
++        free_post[idx] = false;
++    for (size_t idx = 0; idx < posts.size(); ++ idx) {
++        const Post &post = posts[idx];
++        if (! post.alive)
++            continue;
++        double z0 = bottom_z_of(post.bottom);
++        double top = post.top_z;
++        // A free post carries its tip: it narrows to the tip over the last `taper`.
++        const bool  free_tip = free_post[idx];
++        const float r_top    = free_tip ? r_tip : r_post;
++        if (free_tip)
++            top -= taper;
++        if (post.on_bed && r_foot > r_post && foot_h > 0. && top - z0 > foot_h + EPSILON) {
++            struts.push_back({ to_3d(post.xy, z0), r_foot, to_3d(post.xy, z0 + foot_h), r_post, true });
++            z0 += foot_h;
++        }
++        if (top > z0 + EPSILON) {
++            Strut s{ to_3d(post.xy, z0), r_post, to_3d(post.xy, top), r_post, post.on_bed && z0 == bottom_z_of(post.bottom) };
++            s.min_layer      = post.bottom;
++            s.bottom_contact = ! post.on_bed;
++            struts.push_back(s);
++        }
++        if (free_tip) {
++            Strut s{ to_3d(post.xy, std::max(z0, top)), r_post, to_3d(post.xy, post.top_z), r_top };
++            s.min_layer = post.bottom;
++            s.bottom_contact = ! post.on_bed && top <= z0 + EPSILON;
++            struts.push_back(s);
++        }
++    }
++    for (const TipLink &tip : tips) {
++        if (tip.post < 0)
++            continue;
++        const Post &post = posts[tip.post];
++        const bool  free_tip = free_post[tip.post];
++        Strut s;
++        if (free_tip) {
++            // The free post is the strut; only remember the tip for its roof.
++            s = Strut{ tip.p - Vec3d(0., 0., std::min(taper, tip.p.z() - bottom_z_of(post.bottom))), r_post, tip.p, r_tip };
++            s.ra = std::min(r_post, std::max(r_tip, s.ra));
++        } else {
++            const Vec3d joint = to_3d(post.xy, tip.joint_z);
++            const Vec3d dir   = (tip.p - joint).normalized();
++            const double len  = (tip.p - joint).norm();
++            if (len > taper + EPSILON) {
++                const Vec3d mid = tip.p - dir * taper;
++                struts.push_back({ joint, r_strut, mid, r_strut });
++                s = Strut{ mid, r_strut, tip.p, r_tip };
++            } else
++                s = Strut{ joint, r_strut, tip.p, r_tip };
++        }
++        s.max_layer = tip.layer;
++        s.tip       = tip.tip;
++        struts.push_back(s);
++    }
++    if (bracing != lbNone) {
++        const double bay = spacing / tan_angle;
++        for (const auto &[ij, ia] : grid) {
++            for (const std::pair<int, int> &dir : { std::make_pair(1, 0), std::make_pair(0, 1) }) {
++                auto it = grid.find({ ij.first + dir.first, ij.second + dir.second });
++                if (it == grid.end())
++                    continue;
++                const Post &pa = posts[ia], &pb = posts[it->second];
++                if (! pa.alive || ! pb.alive)
++                    continue;
++                const double zlo = std::max(bottom_z_of(pa.bottom) + (pa.on_bed && r_foot > r_post ? foot_h : 0.),
++                                            bottom_z_of(pb.bottom) + (pb.on_bed && r_foot > r_post ? foot_h : 0.)) + r_strut;
++                const double zhi = std::min(pa.top_z, pb.top_z);
++                for (int k = 0; zlo + (k + 1) * bay <= zhi + EPSILON; ++ k) {
++                    const double z0 = zlo + k * bay, z1 = z0 + bay;
++                    std::vector<std::pair<Vec3d, Vec3d>> braces;
++                    if (bracing == lbX || k % 2 == 0)
++                        braces.push_back({ to_3d(pa.xy, z0), to_3d(pb.xy, z1) });
++                    if (bracing == lbX || k % 2 == 1)
++                        braces.push_back({ to_3d(pb.xy, z0), to_3d(pa.xy, z1) });
++                    for (const auto &[a, b] : braces)
++                        if (segment_clear(a, b, kStrut, false))
++                            struts.push_back({ a, r_strut, b, r_strut });
++                }
++            }
++        }
++    }
++    throw_on_cancel();
++
++    // ### Slice every strut at the support layers.
++    struct StrutSlices {
++        LayerIndex             first { 0 };
++        std::vector<Polygons>  slices;
++    };
++    std::vector<StrutSlices> sliced(struts.size());
++    MeshSlicingParams mesh_slicing_params;
++    mesh_slicing_params.mode = MeshSlicingParams::SlicingMode::Positive;
++    tbb::parallel_for(tbb::blocked_range<size_t>(0, struts.size(), 16), [&](const tbb::blocked_range<size_t> &range) {
++        indexed_triangle_set its;
++        std::vector<float>   slice_z;
++        for (size_t i = range.begin(); i < range.end(); ++ i) {
++            const Strut &s = struts[i];
++            its.clear();
++            extrude_strut(s, its);
++            float zmin = std::numeric_limits<float>::max(), zmax = std::numeric_limits<float>::lowest();
++            for (const Vec3f &v : its.vertices) {
++                zmin = std::min(zmin, v.z());
++                zmax = std::max(zmax, v.z());
++            }
++            const LayerIndex begin = std::max({ LayerIndex(0), s.min_layer, layer_idx_ceil(slicing_params, config, zmin) });
++            const LayerIndex end   = std::min({ num_layers - 1, s.max_layer, layer_idx_floor(slicing_params, config, zmax) }) + 1;
++            if (begin >= end)
++                continue;
++            slice_z.clear();
++            for (LayerIndex l = begin; l < end; ++ l)
++                slice_z.emplace_back(float(0.5 * (bottom_z_of(l) + z_of(l))));
++            StrutSlices &out = sliced[i];
++            out.first  = begin;
++            out.slices = slice_mesh(its, slice_z, mesh_slicing_params, throw_on_cancel);
++            for (size_t k = 0; k < out.slices.size(); ++ k) {
++                out.slices[k] = diff_clipped(out.slices[k], volumes.getCollision(0, begin + LayerIndex(k), true), ApplySafetyOffset::Yes);
++                remove_small(out.slices[k], tiny_area_threshold());
++            }
++            if (s.tip != nullptr)
++                recover_pending_branch_roofs(interface_placer, { s.tip }, begin, out.slices);
++        }
++    });
++
++    struct Slice {
++        Polygons polygons;
++        Polygons bottom_contacts;
++    };
++    std::vector<Slice> slices(static_cast<size_t>(num_layers));
++    for (size_t i = 0; i < struts.size(); ++ i) {
++        StrutSlices &s = sliced[i];
++        for (size_t k = 0; k < s.slices.size(); ++ k) {
++            if (s.slices[k].empty())
++                continue;
++            Slice &dst = slices[s.first + LayerIndex(k)];
++            if (k == 0 && struts[i].bottom_contact && config.settings.support_floor_layers > 0)
++                append(dst.bottom_contacts, s.slices[k]);
++            append(dst.polygons, std::move(s.slices[k]));
++        }
++    }
++
++    tbb::parallel_for(tbb::blocked_range<size_t>(0, slices.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
++        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
++            Slice &slice = slices[layer_idx];
++            Polygons base_layer_polygons = slice.polygons.empty() ? Polygons{} : union_(slice.polygons);
++            Polygons bottom_contact_polygons = slice.bottom_contacts.empty() ? Polygons{} : union_(slice.bottom_contacts);
++            if (! base_layer_polygons.empty()) {
++                base_layer_polygons = intersection(base_layer_polygons, volumes.m_bed_area);
++                base_layer_polygons = polygons_simplify(base_layer_polygons, std::min(scaled<double>(0.03), double(config.resolution)), polygons_strictly_simple);
++            }
++            SupportGeneratorLayer *top_contact_layer = top_contacts.empty() ? nullptr : top_contacts[layer_idx];
++            if (top_contact_layer && ! top_contact_layer->polygons.empty() && ! base_layer_polygons.empty()) {
++                base_layer_polygons = diff(base_layer_polygons, top_contact_layer->polygons);
++                if (! bottom_contact_polygons.empty())
++                    bottom_contact_polygons = diff(bottom_contact_polygons, top_contact_layer->polygons);
++            }
++            if (! bottom_contact_polygons.empty()) {
++                base_layer_polygons = diff(base_layer_polygons, bottom_contact_polygons);
++                SupportGeneratorLayer *bottom_contact_layer = bottom_contacts[layer_idx] = &layer_allocate(
++                    layer_storage, SupporLayerType::BottomContact, print_object.slicing_parameters(), config, layer_idx);
++                bottom_contact_layer->polygons = std::move(bottom_contact_polygons);
++            }
++            if (! base_layer_polygons.empty()) {
++                SupportGeneratorLayer *base_layer = intermediate_layers[layer_idx] = &layer_allocate(
++                    layer_storage, SupporLayerType::Base, print_object.slicing_parameters(), config, layer_idx);
++                base_layer->polygons = union_(base_layer_polygons);
++            }
++            throw_on_cancel();
++        }
++    });
++    BOOST_LOG_TRIVIAL(info) << "Lattice support: " << tips.size() << " tips, " << posts.size() << " posts, " << struts.size() << " struts.";
++}
++
+ static void generate_support_areas(Print &print, TreeSupport* tree_support, const BuildVolume &build_volume, const std::vector<size_t> &print_object_ids, std::function<void()> throw_on_cancel)
+ {
+     // Settings with the indexes of meshes that use these settings.
+@@ -3545,6 +3981,16 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
+             auto t_gen = std::chrono::high_resolution_clock::now();
+ 
+ 
++            if (support_params.support_style == smsTreeLattice) {
++                // Slicewright: posts, braces and tips instead of growing branches.
++                print.set_status(60, _L("Generating support"));
++                lattice_draw_supports(*print.get_object(processing.second.front()), volumes, config, move_bounds,
++                    bottom_contacts, top_contacts, interface_placer, intermediate_layers, layer_storage, throw_on_cancel);
++                remove_undefined_layers();
++                std::tie(interface_layers, base_interface_layers) = generate_interface_layers(print_object.config(), support_params,
++                    bottom_contacts, top_contacts, interface_layers, base_interface_layers, intermediate_layers, layer_storage);
++                move_bounds.clear();
++            } else {
+             // ### Propagate the influence areas downwards. This is an inherently serial operation.
+             print.set_status(60, _L("Generating support"));
+             create_layer_pathing(volumes, config, move_bounds, throw_on_cancel);
+@@ -3586,6 +4032,7 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
+     //            BOOST_LOG_TRIVIAL(error) << "Why ask questions when you already know the answer twice.\n (This is not a real bug, please dont report it.)";
+             
+             move_bounds.clear();
++            }
+         } else if (generate_raft_contact(print_object, config, interface_placer) >= 0) {
+             remove_undefined_layers();
+         } else

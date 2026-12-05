@@ -25,6 +25,27 @@
      "custom": "combine_interior"
     },
     "reason": "Slicewright patch 0022 adds these options; Orca's Tab.cpp does not list them"
+   },
+   {
+    "op": "add_group",
+    "page": "Support",
+    "after": "Tree supports",
+    "group": {
+     "title": "Lattice supports",
+     "keys": [
+      "lattice_spacing",
+      "lattice_tip_spacing",
+      "lattice_max_angle",
+      "lattice_post_diameter",
+      "lattice_strut_diameter",
+      "lattice_tip_diameter",
+      "lattice_bracing",
+      "lattice_base_diameter",
+      "lattice_base_height"
+     ],
+     "custom": null
+    },
+    "reason": "Slicewright patch 0023 adds these options; Orca's Tab.cpp does not list them"
    }
   ],
   "filament": [

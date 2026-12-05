@@ -1705,6 +1705,22 @@
       "tree_support_tip_diameter": "support_settings_tree#tip-diameter",
       "tree_support_top_rate": "support_settings_tree#branch-density"
      }
+    },
+    {
+     "custom": null,
+     "keys": [
+      "lattice_spacing",
+      "lattice_tip_spacing",
+      "lattice_max_angle",
+      "lattice_post_diameter",
+      "lattice_strut_diameter",
+      "lattice_tip_diameter",
+      "lattice_bracing",
+      "lattice_base_diameter",
+      "lattice_base_height"
+     ],
+     "title": "Lattice supports",
+     "wiki": {}
     }
    ],
    "icon": "custom-gcode_support",
