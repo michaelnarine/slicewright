@@ -153,7 +153,9 @@ class RealEngineTests(unittest.TestCase):
         self.assertEqual([s.preset_id for s in self.sw.filaments], ["sys:BBL/Bambu PLA Matte @BBL A1"])
         self.assertEqual(len(self.picker.default_materials(self.sw, *self.printer_and_model())), 12)
         self.slice()
-        self.assertEqual(self.header("filament_settings_id"), '"sys:BBL/Bambu PLA Matte @BBL A1"')
+        self.assertEqual(self.header("filament_settings_id"), '"Bambu PLA Matte @BBL A1"')
+        self.assertFalse(self.header("printer_settings_id").startswith(("sys:", '"sys:')), self.header("printer_settings_id"))
+        self.assertFalse(self.header("print_settings_id").startswith(("sys:", '"sys:')), self.header("print_settings_id"))
         self.assertEqual(self.header("filament_type"), "PLA")
         self.assertEqual(self.header("filament_colour").count(";"), 0)
 
@@ -369,6 +371,7 @@ class RealEngineTests(unittest.TestCase):
         the A1 mini, the config the add-on composes equals the one composed straight from the resolved presets. (It did
         not: per-nozzle speed lists fell back to engine defaults, so a P2S printed walls at 60 instead of 200 mm/s.)"""
         from slicewright.blender import slice_inputs
+        from slicewright.core import preset_names
         from slicewright.core.profiles.resolve import Resolver
         from slicewright.engine import jobs
         sc = self.registry.state.status.module
@@ -382,7 +385,7 @@ class RealEngineTests(unittest.TestCase):
                 self.sw.process_id = process.id
                 request = slice_inputs.build_request(bpy.context)
                 sent = jobs.normalized_config(sc, request.printer, request.process, request.filaments, request.project)
-                presets = [{**files_only.resolve(kind, preset_id).config, "name": preset_id} for kind, preset_id in (
+                presets = [{**files_only.resolve(kind, preset_id).config, "name": preset_names.preset_name(preset_id)} for kind, preset_id in (
                     ("machine", printer.id), ("process", process.id), ("filament", self.sw.filaments[0].preset_id))]
                 presets[2]["filament_colour"] = [slice_inputs.slot_colour(self.sw.filaments[0])]
                 straight = jobs.normalized_config(sc, presets[0], presets[1], [presets[2]], request.project)

@@ -23,6 +23,15 @@ def display_name(preset_id: str) -> str:
     return preset_id
 
 
+def preset_name(preset_id: str) -> str:
+    """The preset's own name, as Orca and Bambu Studio write it in the G-code header (``print_settings_id`` ...):
+    ``sys:BBL/Bambu PLA Basic @BBL A1`` -> ``Bambu PLA Basic @BBL A1``; ``user:My PLA`` -> ``My PLA``; anything else is
+    returned as it is."""
+    if preset_id.startswith(USER):
+        return preset_id[len(USER):]
+    return display_name(preset_id)
+
+
 def vendor_of(preset_id: str) -> str:
     """The vendor of a system preset id, ``""`` for anything else."""
     if preset_id.startswith(SYS):

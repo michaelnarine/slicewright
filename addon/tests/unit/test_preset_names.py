@@ -22,3 +22,9 @@ def test_vendor_and_tooltip_carry_the_full_id():
     assert "Vendor: BBL" in tip and "Preset id: sys:BBL/0.20mm Standard @BBL A1" in tip
     assert "No process chosen" in pn.tooltip("Process", "")
     assert "Preset id: user:Mine" in pn.tooltip("Filament 2", "user:Mine")
+
+
+def test_the_preset_name_for_the_gcode_header_has_no_prefix_or_mark():
+    assert pn.preset_name("sys:BBL/0.20mm Standard @BBL A1M") == "0.20mm Standard @BBL A1M"
+    assert pn.preset_name("user:My PLA") == "My PLA"
+    assert pn.preset_name("Filament 1") == "Filament 1"

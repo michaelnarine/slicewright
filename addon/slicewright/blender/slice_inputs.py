@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from ..core import bed_type, relief, skin
+from ..core import bed_type, preset_names, relief, skin
 from ..core.profiles import edits
 from ..engine.jobs import SliceRequest
 from . import config_pg, extract, library, user_presets
@@ -25,8 +25,9 @@ class InputError(Exception):
 
 def preset_dict(schema: dict[str, dict], kind: str, name: str, flat: dict[str, Any]) -> dict:
     """A PresetDict for ``compose_config``: ``flat`` (FlatConfig text, or resolved ``str`` / ``list[str]`` values)
-    narrowed to the keys of ``kind``, vectors in preset-file form (04 section 2.5)."""
-    out: dict[str, Any] = {"name": name}
+    narrowed to the keys of ``kind``, vectors in preset-file form (04 section 2.5). ``name`` may be a preset id; the
+    engine writes the name into the G-code header (``print_settings_id`` ...), so the id's prefix is dropped."""
+    out: dict[str, Any] = {"name": preset_names.preset_name(name)}
     for key, value in edits.role_flat(schema, kind, flat).items():
         value = value if isinstance(value, list) else edits.file_value(schema, key, value)
         if not value and isinstance(value, list) and schema.get(key, {}).get("per_extruder"):
