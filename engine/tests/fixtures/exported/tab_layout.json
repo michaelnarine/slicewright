@@ -1242,6 +1242,16 @@
       "overhang_reverse_internal_only": "quality_settings_overhangs#reverse-internal-only",
       "overhang_reverse_threshold": "quality_settings_overhangs#reverse-threshold"
      }
+    },
+    {
+     "custom": null,
+     "keys": [
+      "arc_overhangs",
+      "arc_overhang_speed",
+      "arc_overhang_min_area"
+     ],
+     "title": "Arc overhangs",
+     "wiki": {}
     }
    ],
    "icon": "custom-gcode_quality",

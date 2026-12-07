@@ -1,0 +1,522 @@
+From: Michael Narine <michael@verita-ai.com>
+Date: Sat, 5 Dec 2026 13:30:00 -0500
+Subject: [PATCH] Arc overhangs: print flat overhangs over air as rings of arcs grown from the supported edge
+
+A new region option, arc_overhangs. Layer::make_perimeters finds each region's overhang areas (its slices not over the
+layer below, opened by one and a half line widths so slopes stay ordinary, at least arc_overhang_min_area and touching
+the layer below) and leaves them out of the slices the wall generator gets, so neither walls nor infill go there. The
+new ArcOverhangs::generate fills them with concentric rings of arcs, inner-wall flow and spacing: a seed halfway along
+the longest stretch of the area's edge that lies on the supported part, a small first circle bridging the seed, then
+each ring clipped to the area and kept only within three quarters of a line of what is already laid, so every arc rests
+on the ring inside it; a part one seed cannot reach gets a new seed on the edge of what is covered. The arcs are printed
+depth first by branch, each after the arcs it rests on, as bridge infill at arc_overhang_speed, after everything else
+of the object on that layer. The areas stay bottom-bridge surfaces, so the layers above get their usual solid shells.
+New region options: arc_overhangs, arc_overhang_speed, arc_overhang_min_area; Print::validate refuses arc overhangs
+with spiral vase mode and with Z contouring.
+
+Purpose: Print flat overhangs over air without supports, as in Steven McCulloch's arc overhang method.
+Not tested on a printer. G-code is unchanged while arc_overhangs is off.
+SPDX-License-Identifier: AGPL-3.0-only
+Upstream-Status: Pending
+Orca-Base: v2.4.2
+
+diff --git a/src/libslic3r/ArcOverhangs.cpp b/src/libslic3r/ArcOverhangs.cpp
+new file mode 100644
+index 00000000..1dd2a658
+--- /dev/null
++++ b/src/libslic3r/ArcOverhangs.cpp
+@@ -0,0 +1,202 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++#include "ArcOverhangs.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <limits>
++
++#include "ClipperUtils.hpp"
++#include "Line.hpp"
++
++namespace Slic3r {
++namespace ArcOverhangs {
++
++ExPolygons detect(const ExPolygons &slices, const ExPolygons &lower, coord_t width, double min_area)
++{
++    ExPolygons out;
++    if (slices.empty() || lower.empty())
++        return out;
++    const ExPolygons hanging = opening_ex(diff_ex(slices, lower, ApplySafetyOffset::Yes), 1.5f * float(width));
++    const Polygons   near_lower = offset(lower, float(width));
++    for (const ExPolygon &piece : hanging)
++        if (piece.area() >= min_area && !intersection(to_polygons(piece), near_lower).empty())
++            out.push_back(piece);
++    return out;
++}
++
++// A circle round `centre`, as an open polyline that starts and ends at `start_angle`.
++static Polyline circle(const Point &centre, double radius, double start_angle)
++{
++    // Chord error at most 0.01 mm.
++    const double max_error = scale_(0.01);
++    const double step = radius > max_error ? 2. * std::acos(std::max(0., 1. - max_error / radius)) : M_PI / 8.;
++    const int    n = std::clamp(int(std::ceil(2. * M_PI / std::max(step, 1e-3))), 16, 2048);
++    Polyline     out;
++    out.points.reserve(n + 1);
++    for (int i = 0; i <= n; ++i) {
++        const double a = start_angle + 2. * M_PI * double(i) / double(n);
++        out.points.emplace_back(centre.x() + coord_t(std::round(radius * std::cos(a))), centre.y() + coord_t(std::round(radius * std::sin(a))));
++    }
++    return out;
++}
++
++// The point halfway along a polyline.
++static Point midpoint(const Polyline &pl)
++{
++    double half = 0.5 * pl.length();
++    for (size_t i = 1; i < pl.points.size(); ++i) {
++        const Vec2d  a = pl.points[i - 1].cast<double>(), b = pl.points[i].cast<double>();
++        const double len = (b - a).norm();
++        if (len >= half && len > 0.)
++            return (a + (b - a) * (half / len)).cast<coord_t>();
++        half -= len;
++    }
++    return pl.last_point();
++}
++
++// The distance from a point to a polyline.
++static double distance(const Point &p, const Polyline &pl)
++{
++    double best = std::numeric_limits<double>::max();
++    for (size_t i = 1; i < pl.points.size(); ++i)
++        best = std::min(best, Line(pl.points[i - 1], pl.points[i]).distance_to(p));
++    return best;
++}
++
++// Appends the arcs of one seed to `out` in print order. Each arc lies against one or more arcs of the ring inside it (its
++// parents). The arcs are printed depth first, so a branch the edge of the overhang has split off is finished before the
++// next one starts and the nozzle does not cross the part on every ring; an arc is printed only once all its parents are.
++// Each arc starts at its end nearer the nozzle.
++static void print_order(std::vector<Polylines> &rings, coord_t spacing, Polylines &out)
++{
++    if (rings.empty())
++        return;
++    // children[r][i]: the arcs of ring r + 1 that lie against arc i of ring r; waiting[r][j]: how many parents of arc j
++    // of ring r are still to be printed.
++    std::vector<std::vector<std::vector<size_t>>> children(rings.size());
++    std::vector<std::vector<int>>                 waiting(rings.size());
++    for (size_t r = 0; r < rings.size(); ++r) {
++        children[r].resize(rings[r].size());
++        waiting[r].assign(rings[r].size(), 0);
++    }
++    for (size_t r = 0; r + 1 < rings.size(); ++r)
++        for (size_t j = 0; j < rings[r + 1].size(); ++j) {
++            const Polyline &child = rings[r + 1][j];
++            const size_t    step  = std::max<size_t>(1, child.points.size() / 32);
++            size_t          nearest = 0;
++            double          nearest_d = std::numeric_limits<double>::max();
++            for (size_t i = 0; i < rings[r].size(); ++i) {
++                double d = std::numeric_limits<double>::max();
++                for (size_t k = 0; k < child.points.size(); k += step)
++                    d = std::min(d, distance(child.points[k], rings[r][i]));
++                if (d < 1.5 * double(spacing)) {
++                    children[r][i].push_back(j);
++                    ++waiting[r + 1][j];
++                }
++                if (d < nearest_d) {
++                    nearest_d = d;
++                    nearest   = i;
++                }
++            }
++            if (waiting[r + 1][j] == 0) {
++                children[r][nearest].push_back(j);
++                waiting[r + 1][j] = 1;
++            }
++        }
++    Point nozzle = rings.front().front().first_point();
++    auto  end_distance = [&nozzle](const Polyline &pl) {
++        return std::min((pl.first_point() - nozzle).cast<double>().norm(), (pl.last_point() - nozzle).cast<double>().norm());
++    };
++    // Depth first, with an explicit stack of (ring, arcs of that ring ready to print).
++    std::vector<std::pair<size_t, std::vector<size_t>>> stack;
++    stack.emplace_back(0, std::vector<size_t>(rings.front().size()));
++    for (size_t i = 0; i < rings.front().size(); ++i)
++        stack.back().second[i] = i;
++    while (! stack.empty()) {
++        auto &[r, ready] = stack.back();
++        if (ready.empty()) {
++            stack.pop_back();
++            continue;
++        }
++        auto it = std::min_element(ready.begin(), ready.end(),
++                                   [&](size_t a, size_t b) { return end_distance(rings[r][a]) < end_distance(rings[r][b]); });
++        const size_t ring = r, i = *it;
++        ready.erase(it);
++        Polyline arc = std::move(rings[ring][i]);
++        if ((arc.last_point() - nozzle).cast<double>().norm() < (arc.first_point() - nozzle).cast<double>().norm())
++            arc.reverse();
++        nozzle = arc.last_point();
++        out.emplace_back(std::move(arc));
++        std::vector<size_t> next;
++        for (size_t j : children[ring][i])
++            if (--waiting[ring + 1][j] == 0)
++                next.push_back(j);
++        if (! next.empty())
++            stack.emplace_back(ring + 1, std::move(next));
++    }
++}
++
++Polylines generate(const ExPolygons &areas, const ExPolygons &anchor, const ExPolygons &clip, coord_t spacing, double min_area)
++{
++    Polylines out;
++    if (areas.empty() || spacing <= 0)
++        return out;
++    const float s = float(spacing);
++    // Where a bead may go: the overhang, reaching half a line into the supported part for anchoring, inside the outline.
++    const ExPolygons allowed = intersection_ex(offset_ex(areas, 0.5f * s), clip);
++    // What is printed or supported so far, grown by every ring.
++    Polygons covered = to_polygons(anchor);
++
++    for (int seeds = 0; seeds < 500; ++seeds) {
++        // The largest part of the overhang still uncovered.
++        ExPolygons remaining = opening_ex(diff_ex(areas, offset(covered, 0.5f * s)), 0.5f * s);
++        remaining.erase(std::remove_if(remaining.begin(), remaining.end(), [min_area](const ExPolygon &e) { return e.area() < 0.25 * min_area; }),
++                        remaining.end());
++        if (remaining.empty())
++            break;
++        const ExPolygon &piece = *std::max_element(remaining.begin(), remaining.end(),
++                                                   [](const ExPolygon &a, const ExPolygon &b) { return a.area() < b.area(); });
++        // The seed: halfway along the longest stretch of its edge that lies against what is covered.
++        Polylines frontier = intersection_pl(to_polylines(ExPolygons{ piece }), offset(covered, 1.5f * s));
++        if (frontier.empty()) {
++            // Nothing to grow from: give up on this part.
++            polygons_append(covered, to_polygons(piece));
++            continue;
++        }
++        const Polyline &edge   = *std::max_element(frontier.begin(), frontier.end(),
++                                                   [](const Polyline &a, const Polyline &b) { return a.length() < b.length(); });
++        const Point     centre = midpoint(edge);
++        // Start each circle on the far side from the overhang, so where it is cut open falls on the support and a ring
++        // is one arc where it can be.
++        const Vec2d  back  = centre.cast<double>() - piece.contour.centroid().cast<double>();
++        const double start = std::atan2(back.y(), back.x()) + M_PI;
++
++        const ExPolygons piece_allowed = intersection_ex(allowed, offset(ExPolygons{ piece }, s));
++        // The first small circle bridges the seed: it sits half on what is printed, and every later ring lies on the one
++        // inside it, all the way round.
++        Polygons grown = covered;
++        grown.emplace_back(circle(centre, 1.5 * s, 0.).points);
++        grown = union_(grown);
++        bool                   any = false;
++        std::vector<Polylines> rings;
++        for (int ring = 1; ring < 10000; ++ring) {
++            Polylines arcs = intersection_pl(Polylines{ circle(centre, double(ring) * s, start) },
++                                             intersection_ex(piece_allowed, offset(grown, 0.75f * s)));
++            arcs.erase(std::remove_if(arcs.begin(), arcs.end(), [s](const Polyline &p) { return p.length() < 2. * s; }), arcs.end());
++            if (arcs.empty())
++                break;
++            any = true;
++            polygons_append(grown, offset(arcs, 0.5f * s + float(SCALED_EPSILON)));
++            grown = union_(grown);
++            rings.emplace_back(std::move(arcs));
++        }
++        print_order(rings, spacing, out);
++        if (!any)
++            polygons_append(grown, to_polygons(piece));
++        covered = union_(grown);
++    }
++    return out;
++}
++
++} // namespace ArcOverhangs
++} // namespace Slic3r
+diff --git a/src/libslic3r/ArcOverhangs.hpp b/src/libslic3r/ArcOverhangs.hpp
+new file mode 100644
+index 00000000..9cb16493
+--- /dev/null
++++ b/src/libslic3r/ArcOverhangs.hpp
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++#pragma once
++
++#include "ExPolygon.hpp"
++#include "Polyline.hpp"
++
++namespace Slic3r {
++namespace ArcOverhangs {
++
++// Arc overhangs: a flat overhang that hangs over air is printed as rings of arcs instead of walls and bridge infill.
++// Each ring is a circle round a seed point on the supported edge, clipped to the overhang and kept only where it
++// touches the previous ring or the supported part, so every arc is laid against something already printed. Parts a
++// seed cannot reach (round a corner, behind a notch) get a new seed on the edge of what is already covered.
++
++// The overhang areas of a region on a layer: its slices that are not over the layer below, without slivers narrower
++// than three lines (slopes) and pieces smaller than `min_area` (scaled mm^2), and only pieces that touch the layer
++// below (a floating island has nothing to grow from).
++ExPolygons detect(const ExPolygons &slices, const ExPolygons &lower, coord_t width, double min_area);
++
++// The arcs filling `areas`, in print order, grown from `anchor` (the supported part of the layer). `clip` limits where a
++// bead may go (the region's slices shrunk by half a line). Arcs are `spacing` apart.
++Polylines generate(const ExPolygons &areas, const ExPolygons &anchor, const ExPolygons &clip, coord_t spacing, double min_area);
++
++} // namespace ArcOverhangs
++} // namespace Slic3r
+diff --git a/src/libslic3r/CMakeLists.txt b/src/libslic3r/CMakeLists.txt
+index 01fd2b04..30786c2f 100644
+--- a/src/libslic3r/CMakeLists.txt
++++ b/src/libslic3r/CMakeLists.txt
+@@ -293,6 +293,8 @@ set(lisbslic3r_sources
+     Geometry/VoronoiVisualUtils.hpp
+     Int128.hpp
+     KDTreeIndirect.hpp
++    ArcOverhangs.cpp
++    ArcOverhangs.hpp
+     Layer.cpp
+     Layer.hpp
+     LayerRegion.cpp
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index 84120e9f..af7cbac5 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -5640,6 +5640,9 @@ LayerResult GCode::process_layer(
+                 }
+                 // Brick layers: this object's raised walls come after everything else it has on this layer.
+                 gcode += this->extrude_brick_raised(print);
++                // Arc overhangs: last, so the walls they grow from are printed.
++                if (print_wipe_extrusions == 0)
++                    gcode += this->extrude_arc_overhangs(layers[instance_to_print.layer_id].object_layer, extruder_id);
+ 
+                 if (this->config().gcode_label_objects) {
+                     gcode += std::string("; stop printing object ") +
+@@ -6448,6 +6451,22 @@ std::string GCode::extrude_brick_raised(const Print &print)
+     return gcode;
+ }
+ 
++// Arc overhangs of an object layer printed with this filament: slowly and in the order they were grown.
++std::string GCode::extrude_arc_overhangs(const Layer *layer, unsigned int extruder_id)
++{
++    std::string gcode;
++    if (layer == nullptr)
++        return gcode;
++    for (const LayerRegion *layerm : layer->regions())
++        if (! layerm->arc_overhangs.empty() && layerm->region().extruder(frPerimeter) - 1 == extruder_id) {
++            m_config.apply(layerm->region().config());
++            for (const ExtrusionEntity *ee : layerm->arc_overhangs.entities)
++                if (const auto *path = dynamic_cast<const ExtrusionPath*>(ee))
++                    gcode += this->extrude_path(*path, "arc overhang", m_config.arc_overhang_speed.value);
++        }
++    return gcode;
++}
++
+ // Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
+ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing)
+ {
+diff --git a/src/libslic3r/GCode.hpp b/src/libslic3r/GCode.hpp
+index 21ad6e36..61f9e40a 100644
+--- a/src/libslic3r/GCode.hpp
++++ b/src/libslic3r/GCode.hpp
+@@ -517,6 +517,7 @@ private:
+     const Polylines& brick_walls_above();
+     std::string     extrude_brick_loop(const ExtrusionLoop &loop, size_t region_id, const ExtrusionEntitiesPtr &region_perimeters);
+     std::string     extrude_brick_raised(const Print &print);
++    std::string     extrude_arc_overhangs(const Layer *layer, unsigned int extruder_id);
+ 
+     // Combine interior layers: per object, what each layer does with its inner walls and sparse infill (see CombineInterior.hpp).
+     std::map<const PrintObject*, std::vector<unsigned char>> m_combine_plan;
+diff --git a/src/libslic3r/Layer.cpp b/src/libslic3r/Layer.cpp
+index 5bdc156d..ecc932bc 100644
+--- a/src/libslic3r/Layer.cpp
++++ b/src/libslic3r/Layer.cpp
+@@ -1,4 +1,5 @@
+ #include "Layer.hpp"
++#include "ArcOverhangs.hpp"
+ #include "ClipperUtils.hpp"
+ #include "Print.hpp"
+ #include "Fill/Fill.hpp"
+@@ -189,6 +190,24 @@ void Layer::make_perimeters()
+     // keep track of regions whose perimeters we have already generated
+     std::vector<unsigned char> done(m_regions.size(), false);
+ 
++    // Arc overhangs: find the overhang areas first, and leave them out of the walls (and so of the infill).
++    for (LayerRegion *layerm : m_regions) {
++        layerm->arc_overhang_areas.clear();
++        layerm->arc_overhangs.clear();
++        const PrintRegionConfig &config = layerm->region().config();
++        if (config.arc_overhangs && this->lower_layer != nullptr && ! layerm->slices.empty())
++            layerm->arc_overhang_areas = ArcOverhangs::detect(to_expolygons(layerm->slices.surfaces), this->lower_layer->lslices,
++                layerm->flow(frPerimeter).scaled_width(), config.arc_overhang_min_area.value / (SCALING_FACTOR * SCALING_FACTOR));
++    }
++    auto wall_slices = [](const LayerRegion &layerm) {
++        if (layerm.arc_overhang_areas.empty())
++            return layerm.slices;
++        SurfaceCollection out;
++        for (const Surface &surface : layerm.slices.surfaces)
++            out.append(diff_ex(ExPolygons{ surface.expolygon }, layerm.arc_overhang_areas), surface);
++        return out;
++    };
++
+     for (LayerRegionPtrs::iterator layerm = m_regions.begin(); layerm != m_regions.end(); ++ layerm)
+     	if ((*layerm)->slices.empty()) {
+  			(*layerm)->perimeters.clear();
+@@ -221,7 +240,7 @@ void Layer::make_perimeters()
+ 
+ 	        if (layerms.size() == 1) {  // optimization
+ 	            (*layerm)->fill_surfaces.surfaces.clear();
+-                (*layerm)->make_perimeters((*layerm)->slices, {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
++                (*layerm)->make_perimeters(wall_slices(**layerm), {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
+ 	            (*layerm)->fill_expolygons = to_expolygons((*layerm)->fill_surfaces.surfaces);
+ 	        } else {
+ 	            SurfaceCollection new_slices;
+@@ -231,7 +250,7 @@ void Layer::make_perimeters()
+ 	                // group slices (surfaces) according to number of extra perimeters
+ 	                std::map<unsigned short, Surfaces> slices;  // extra_perimeters => [ surface, surface... ]
+ 	                for (LayerRegion *layerm : layerms) {
+-	                    for (const Surface &surface : layerm->slices.surfaces)
++	                    for (const Surface &surface : wall_slices(*layerm).surfaces)
+ 	                        slices[surface.extra_perimeters].emplace_back(surface);
+ 	                    if (layerm->region().config().sparse_infill_density > layerm_config->region().config().sparse_infill_density)
+ 	                    	layerm_config = layerm;
+@@ -277,6 +296,18 @@ void Layer::make_perimeters()
+ 	            }
+ 	        }
+ 	    }
++    // Arc overhangs: the arcs, grown from the supported part of the layer.
++    for (LayerRegion *layerm : m_regions)
++        if (! layerm->arc_overhang_areas.empty()) {
++            const Flow       flow   = layerm->flow(frPerimeter);
++            const ExPolygons slices = to_expolygons(layerm->slices.surfaces);
++            Polylines arcs = ArcOverhangs::generate(layerm->arc_overhang_areas, intersection_ex(slices, this->lower_layer->lslices),
++                offset_ex(slices, -0.5f * float(flow.scaled_width())), flow.scaled_spacing(),
++                layerm->region().config().arc_overhang_min_area.value / (SCALING_FACTOR * SCALING_FACTOR));
++            extrusion_entities_append_paths(layerm->arc_overhangs.entities, std::move(arcs), erBridgeInfill, flow.mm3_per_mm(),
++                float(flow.width()), float(flow.height()), false);
++            layerm->arc_overhangs.no_sort = true;
++        }
+     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << " - Done";
+ }
+ 
+diff --git a/src/libslic3r/Layer.hpp b/src/libslic3r/Layer.hpp
+index cb2e6c7c..da9e17f3 100644
+--- a/src/libslic3r/Layer.hpp
++++ b/src/libslic3r/Layer.hpp
+@@ -75,6 +75,11 @@ public:
+     // (this collection contains only ExtrusionEntityCollection objects)
+     ExtrusionEntityCollection   fills;
+ 
++    // Arc overhangs: the overhang areas of this layer that are printed as arcs (left out of the walls and the infill),
++    // and the arcs, printed after everything else the object has on the layer.
++    ExPolygons                  arc_overhang_areas;
++    ExtrusionEntityCollection   arc_overhangs;
++
+     Flow    flow(FlowRole role) const;
+     Flow    flow(FlowRole role, double layer_height) const;
+     Flow    bridging_flow(FlowRole role, bool thick_bridge = false) const;
+@@ -98,7 +103,7 @@ public:
+     void    export_region_fill_surfaces_to_svg_debug(const char *name) const;
+ 
+     // Is there any valid extrusion assigned to this LayerRegion?
+-    bool    has_extrusions() const { return ! this->perimeters.entities.empty() || ! this->fills.entities.empty(); }
++    bool    has_extrusions() const { return ! this->perimeters.entities.empty() || ! this->fills.entities.empty() || ! this->arc_overhangs.entities.empty(); }
+     //BBS
+     void    simplify_infill_extrusion_entity() { simplify_entity_collection(&fills); }
+     void    simplify_wall_extrusion_entity() { simplify_entity_collection(&perimeters); }
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index cb4a4a40..ce9ab790 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1008,6 +1008,7 @@ static std::vector<std::string> s_Preset_print_options{
+     "wall_loops",
+     "alternate_extra_wall",
+     "brick_layers",
++    "arc_overhangs", "arc_overhang_speed", "arc_overhang_min_area",
+     "combine_interior",
+     "combine_interior_height",
+     "combine_inner_walls",
+diff --git a/src/libslic3r/Print.cpp b/src/libslic3r/Print.cpp
+index 7f216456..2df63678 100644
+--- a/src/libslic3r/Print.cpp
++++ b/src/libslic3r/Print.cpp
+@@ -1336,6 +1336,12 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons*
+     for (const PrintObject *object : m_objects)
+         for (size_t i = 0; i < object->num_printing_regions(); ++i) {
+             const PrintRegionConfig &region = object->printing_region(i).config();
++            if (region.arc_overhangs) {
++                if (m_config.spiral_mode)
++                    return {L("Arc overhangs cannot be combined with spiral vase mode."), object, "arc_overhangs"};
++                if (region.zaa_enabled)
++                    return {L("Arc overhangs cannot be combined with Z contouring."), object, "arc_overhangs"};
++            }
+             if (!region.brick_layers)
+                 continue;
+             if (extruders.size() > 1)
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index caa5f63e..cc567b02 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -5073,6 +5073,33 @@ void PrintConfigDef::init_fff_params()
+     def->mode = comAdvanced;
+     def->set_default_value(new ConfigOptionBool(false));
+     
++    def = this->add("arc_overhangs", coBool);
++    def->label = L("Arc overhangs (experimental)");
++    def->category = L("Quality");
++    def->tooltip = L("Prints flat overhangs that hang over air as rings of arcs grown from the supported edge, each arc laid "
++                     "against the one before, instead of walls and bridge infill. Slow, with full cooling. Islands with nothing "
++                     "below them still need supports. Not combined with spiral vase or Z contouring.");
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionBool(false));
++
++    def = this->add("arc_overhang_speed", coFloat);
++    def->label = L("Arc overhang speed");
++    def->category = L("Speed");
++    def->tooltip = L("Print speed of the arcs of arc overhangs.");
++    def->sidetext = L("mm/s");
++    def->min = 1;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(5));
++
++    def = this->add("arc_overhang_min_area", coFloat);
++    def->label = L("Arc overhang minimum area");
++    def->category = L("Quality");
++    def->tooltip = L("Overhangs smaller than this are printed as usual. Strips narrower than three lines (slopes) never get arcs.");
++    def->sidetext = u8"mm²";
++    def->min = 0;
++    def->mode = comAdvanced;
++    def->set_default_value(new ConfigOptionFloat(10));
++
+     def = this->add("brick_layers", coBool);
+     def->label = L("Brick layers (experimental)");
+     def->category = L("Strength");
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index 12f24d6d..0bdc533e 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1181,6 +1181,9 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionInt, wall_loops))
+     ((ConfigOptionBool, alternate_extra_wall))
+     ((ConfigOptionBool, brick_layers))
++    ((ConfigOptionBool, arc_overhangs))
++    ((ConfigOptionFloat, arc_overhang_speed))
++    ((ConfigOptionFloat, arc_overhang_min_area))
+     ((ConfigOptionBool, combine_interior))
+     ((ConfigOptionFloat, combine_interior_height))
+     ((ConfigOptionBool, combine_inner_walls))
+diff --git a/src/libslic3r/PrintObject.cpp b/src/libslic3r/PrintObject.cpp
+index 39a9a79d..b08b0090 100644
+--- a/src/libslic3r/PrintObject.cpp
++++ b/src/libslic3r/PrintObject.cpp
+@@ -1128,6 +1128,8 @@ bool PrintObject::invalidate_state_by_config_options(
+                opt_key == "wall_loops"
+             || opt_key == "alternate_extra_wall"
+             || opt_key == "brick_layers"
++            || opt_key == "arc_overhangs"
++            || opt_key == "arc_overhang_min_area"
+             || opt_key == "top_one_wall_type"
+             || opt_key == "min_width_top_surface"
+             || opt_key == "only_one_wall_first_layer"
+@@ -1428,6 +1430,7 @@ bool PrintObject::invalidate_state_by_config_options(
+             || opt_key == "overhang_3_4_speed"
+             || opt_key == "overhang_4_4_speed"
+             || opt_key == "bridge_speed"
++            || opt_key == "arc_overhang_speed"
+             || opt_key == "internal_bridge_speed"
+             || opt_key == "outer_wall_speed"
+             || opt_key == "small_perimeter_speed"

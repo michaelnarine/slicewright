@@ -30,7 +30,8 @@
   "0020-real-top-height",
   "0021-skin-ironing",
   "0022-combine-interior-layers",
-  "0023-lattice-supports"
+  "0023-lattice-supports",
+  "0024-arc-overhangs"
  ],
  "source_url": "https://github.com/michaelnarine/slicewright/releases/tag/engine-v1.0.0.dev0",
  "version": "1.0.0.dev0"

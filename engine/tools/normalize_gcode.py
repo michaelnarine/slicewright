@@ -41,6 +41,8 @@ CONFIG_KNOWN_DIFFERENCES: dict[str, str] = {
     **{k: "our own option (patch 0023), unused here: official Orca does not have it" for k in (
         "lattice_base_diameter", "lattice_base_height", "lattice_bracing", "lattice_max_angle", "lattice_post_diameter",
         "lattice_spacing", "lattice_strut_diameter", "lattice_tip_diameter", "lattice_tip_spacing")},
+    **{k: "our own option (patch 0024), off here: official Orca does not have it" for k in (
+        "arc_overhangs", "arc_overhang_speed", "arc_overhang_min_area")},
     "thumbnails": "list separator spacing (', ' vs ',') in the serialized value",
 }
 _CONFIG_LINE = re.compile(r"^; ([A-Za-z0-9_]+) = ")

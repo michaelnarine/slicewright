@@ -46,6 +46,21 @@
      "custom": null
     },
     "reason": "Slicewright patch 0023 adds these options; Orca's Tab.cpp does not list them"
+   },
+   {
+    "op": "add_group",
+    "page": "Quality",
+    "after": "Overhangs",
+    "group": {
+     "title": "Arc overhangs",
+     "keys": [
+      "arc_overhangs",
+      "arc_overhang_speed",
+      "arc_overhang_min_area"
+     ],
+     "custom": null
+    },
+    "reason": "Slicewright patch 0024 adds these options; Orca's Tab.cpp does not list them"
    }
   ],
   "filament": [

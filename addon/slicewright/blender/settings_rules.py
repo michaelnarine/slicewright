@@ -203,6 +203,7 @@ RULES: tuple[Rule, ...] = (
        visible=lambda c: c.b("make_overhang_printable")),
     _r("overhang", "overhang_1_4_speed overhang_2_4_speed overhang_3_4_speed overhang_4_4_speed "
                    "slowdown_for_curled_perimeters", visible=lambda c: c.b("enable_overhang_speed")),
+    _r("overhang", "arc_overhang_speed arc_overhang_min_area", visible=lambda c: c.b("arc_overhangs")),
     # acceleration and jerk
     _r("motion", "outer_wall_acceleration inner_wall_acceleration initial_layer_acceleration "
                  "initial_layer_travel_acceleration top_surface_acceleration travel_acceleration "

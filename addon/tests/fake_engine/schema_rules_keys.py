@@ -15,6 +15,9 @@ _GROUPS = {
     ("process", "Quality"): [
         ("z_warp_field", "string", "", {"mode": "develop"}),
         ("z_skin_paths", "string", "", {"mode": "develop"}),
+        ("arc_overhangs", "bool", "0", {"mode": "advanced", "scope": "region"}),
+        ("arc_overhang_speed", "float", "5", {"min": 1, "mode": "advanced", "scope": "region"}),
+        ("arc_overhang_min_area", "float", "10", {"min": 0, "mode": "advanced", "scope": "region"}),
         ("zaa_enabled", "bool", "0", {"mode": "expert", "scope": "region"}),
         ("zaa_min_z", "float", "0.05", {"min": 0, "mode": "expert", "scope": "region"}),
         ("zaa_minimize_perimeter_height", "float", "35", {"min": 0, "max": 90, "mode": "expert", "scope": "region"}),

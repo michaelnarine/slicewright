@@ -74,7 +74,7 @@ Planned (original list):
 
 Same mushroom on the P2S: lattice vs organic tree, time, filament, removal, underside finish; then struts at 0.8 / 1.0 / 1.2 mm to find the thinnest that stands.
 
-## 3. Conical supports (engine patch 0024, design only)
+## 3. Conical supports (a later engine patch, design only)
 
 ### 3.1 Idea on a 3-axis printer
 

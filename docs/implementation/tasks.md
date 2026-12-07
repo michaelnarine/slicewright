@@ -35,7 +35,7 @@ Options to settle: text, font, size, position on the XY plane, layer (default 2)
 
 ### Lattice and conical support types
 
-Added 2026-11-24 at the owner's request. **Answered 2026-12-04; design in [05-lattice-conical-supports.md](../design/05-lattice-conical-supports.md).** Lattice = resin-style posts, X braces and thin tips, built in the engine as a new support style on organic tree support (patch 0023, next); tips stop a small gap below the part by default. Conical = struts printed on tilted layers so they can lean further (patch 0024, design only, waits for a lattice print test and toolhead measurements). The notes below are from before the owner's answer.
+Added 2026-11-24 at the owner's request. **Answered 2026-12-04; design in [05-lattice-conical-supports.md](../design/05-lattice-conical-supports.md).** Lattice = resin-style posts, X braces and thin tips, built in the engine as a new support style on organic tree support (patch 0023, next); tips stop a small gap below the part by default. Conical = struts printed on tilted layers so they can lean further (a later patch, design only, waits for a lattice print test and toolhead measurements). The notes below are from before the owner's answer.
 
 What the engine offers today (Orca v2.4.2, passed through as settings): `support_type` normal(auto/manual) or tree(auto/manual); style `default`, `grid`, `snug`, `tree_slim`, `tree_strong`, `tree_hybrid`, `tree_organic`; base pattern `default`, `rectilinear`, `rectilinear-grid`, `honeycomb`, `lightning`, `hollow` (and interface patterns). Support painting (enforcers and blockers) exists in the add-on's paint tools.
 
@@ -53,11 +53,9 @@ Built (engine patch `0023-lattice-supports.patch`, design 05): Support > Style "
 
 ### Arc overhangs (supportless horizontal features)
 
-Added 2026-11-24. Printing horizontal shelves and large overhangs without supports by laying concentric arcs anchored to the wall below. Reference (owner's link, not yet read in detail): <https://www.cnckitchen.com/blog/arc-overhangs-a-new-way-of-printing-without-supports>. Related community tool: Steven McCulloch's ArcOverhang G-code post-processor (from memory, unverified). Do not confuse with `enable_arc_fitting` (G2/G3 output), which is unrelated.
+Added 2026-11-24. Printing horizontal shelves and large overhangs without supports by laying concentric arcs anchored to the wall below (CNC Kitchen's article, Steven McCulloch's method). Do not confuse with `enable_arc_fitting` (G2/G3 output), which is unrelated.
 
-Status today: not supported. Orca v2.4.2 has supports, bridge settings (`bridge_flow`, `bridge_speed`, `thick_bridges`, `max_bridge_length`, `bridge_no_support`), overhang quality controls (`overhang_fan_speed`, `detect_overhang_wall`, `overhang_reverse`, `overhang_flow_ratio`) and `make_overhang_printable`, but no arc-overhang toolpaths, and the engine API has no hook for custom toolpaths.
-
-Possible route: a path-editing step on the add-on side that replaces the engine's bridge and overhang moves for suitable regions with arc paths (the engine returns structured moves, so this can be done in Python before export), in the same family as brick layers and non-planar. Needs: read the article and its limits (shapes it works for, cooling, flow, speeds, arc radius and step-over, anchoring), detect eligible overhang regions from the slice (not from the mesh alone), write the new moves and keep export and preview consistent, and a small printed test on the P2S and A1 mini before building anything. Keep it off by default and per-object.
+Built 2026-12-05 (engine patch `0024-arc-overhangs.patch`, design [06](../design/06-arc-overhangs.md)): Quality > "Arc overhangs" (`arc_overhangs`, `arc_overhang_speed` 5 mm/s, `arc_overhang_min_area` 10 mm²), per object, off by default. Done in the engine rather than as an add-on path edit, so walls and infill leave the area and the layers above stay solid. **Not print tested.** To do: print the 40 mm tee (`test_arc_overhangs.py`) on the A1 mini and the P2S at 2 to 5 mm/s, 190 to 200 °C, fan 100 %; check warping of the layers above, arc layer thickness and adhesion to the stem; then decide on an arc flow ratio and a thicker layer above.
 
 ### Import slicer project .3mf (plates and settings)
 
@@ -145,6 +143,5 @@ Decided 2026-11-24. Printers: **Bambu P2S** and **Bambu A1 mini**. Research and 
 - Check the real engine's travel-move `object_id` for bake.
 - Project overrides (prime tower position) and AMS slot mapping in the UI.
 - Cache browse/clear UI; move inspector and G-code window; Custom printer and bed editor.
-- Remaining UI rough spots from the screenshot review: Preview legend truncation, panel title "Slicewright object settings".
 - Stress-aware infill solver: research is in `BlenderSlicer-local/research/stress-infill/`; start with the printed test.
 - Real-printer and real-window smoke tests (OctoPrint, Klipper, Bambu); deferred by the owner.
